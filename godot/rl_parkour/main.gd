@@ -16,6 +16,7 @@ func _ready() -> void:
 	
 	# Add Sync node
 	sync_node = SyncScript.new()
+	RLArena.apply_onnx_argument(sync_node)
 	add_child(sync_node)
 	
 	if not RLArena.load_rom():

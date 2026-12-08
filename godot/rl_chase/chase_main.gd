@@ -15,6 +15,7 @@ func _ready() -> void:
 	Engine.time_scale = time_scale
 	
 	sync_node = SyncScript.new()
+	RLArena.apply_onnx_argument(sync_node)
 	add_child(sync_node)
 	
 	if not RLArena.load_rom():

@@ -11,8 +11,8 @@ This is **not** Super Mario 64 or a port of it. Through
 ordinary Godot scenes, and agents learn tasks with it: running to a goal, chasing
 and fleeing, and team battles. The project has three training environments,
 training scripts for **Stable-Baselines3 (PPO)** and **RLlib (MAPPO with a
-centralized critic)**, and **ONNX** export of the policies (running them inside
-Godot has extra requirements, see section 8).
+centralized critic)**, and **ONNX** export of the policies, which can run inside
+Godot (section 8).
 
 > **Credit to the original project:** the base of this folder (the `libsm64_godot`
 > addon, the GDExtension, the demo scenes and the manual) is
@@ -50,6 +50,7 @@ Godot has extra requirements, see section 8).
 | Compiled GDExtension | in `addons/libsm64_godot/extension/bin`; **the binaries are not in the repository**: copy them from a build of the original project or compile them (section 9) |
 | Python (training) | **3.11**, in a virtualenv you create (see below) |
 | Super Mario 64 ROM (USA) | SHA-256 `17ce0773…bb21d91` (see below; **not included**) |
+| Godot .NET and .NET SDK 8 or newer | only to run trained ONNX policies inside Godot (section 8) |
 | GPU | optional (PyTorch uses CUDA when available; CPU works) |
 
 ### Super Mario 64 ROM (USA)
@@ -111,6 +112,7 @@ and `gymnasium<=1.0.0`; the comments in the files explain the rest.
 ├── rl_common/                # SB3 training (train_sb3.py) and arena setup (rl_arena.gd)
 ├── docs/                     # addon manual (manual.md and images)
 ├── export_presets.cfg        # Windows / Linux / macOS / Web presets
+├── LibSM64 Godot RL.csproj   # C# solution for ONNX inference
 ├── requirements*.txt         # Python dependencies
 ├── logs/                     # TensorBoard and checkpoints (local, ignored by git)
 └── models/checkpoints/       # model checkpoints (local, ignored by git)
@@ -352,15 +354,19 @@ How it works:
     action means and includes the observation filter.
   - MAPPO models trained before 2026-12-08 used `free_log_std`, which made
     `button_b` and `button_z` ignore the observations: train them again.
-- **ONNX inside Godot:** the addon ships a wrapper
-  (`addons/godot_rl_agents/onnx/`), but it is written in **C#**: it needs Godot
-  **.NET**, a C# solution in the project (the repository has no `.csproj`) and the
-  `Microsoft.ML.OnnxRuntime` NuGet package. Then:
-  - parkour and chase: on the agent node, set **Control Mode** to *ONNX Inference*
-    and fill in **Onnx Model Path**;
-  - brawl: fill in **Onnx Model Path** on each `TeamConfig` of the environment.
+- **Watching a policy inside Godot:** the ONNX wrapper of the addon is written in
+  **C#**, so use Godot **.NET**. Build the solution once (the editor does it when
+  you press Play), then pass the model after `--`:
 
-  Running the models inside Godot has not been tested in this repository.
+  ```bash
+  dotnet build "LibSM64 Godot RL.sln"
+  godot --path . --scene res://rl_parkour/main.tscn -- --onnx=models/parkour_run1.onnx
+  ```
+
+  `--onnx` drives every agent of the scene with one policy. For the brawl, a
+  policy per team goes in **Onnx Model Path** on each `TeamConfig` of the
+  environment. The standard (non .NET) Godot still trains and runs the demo, but
+  cannot run ONNX models.
 
 ---
 

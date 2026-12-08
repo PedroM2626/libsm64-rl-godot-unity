@@ -1,0 +1,11 @@
+<Project Sdk="Godot.NET.Sdk/4.5.2">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>LibSM64GodotRL</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Used by addons/godot_rl_agents/onnx to run trained policies inside Godot. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
+  </ItemGroup>
+</Project>

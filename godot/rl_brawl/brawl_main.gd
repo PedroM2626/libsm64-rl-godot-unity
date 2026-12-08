@@ -71,6 +71,7 @@ func _finish_env_setup() -> void:
 	# and _attempt_connect() manually.
 	print("[BrawlMain] Creating sync node...")
 	sync_node = SyncScript.new()
+	RLArena.apply_onnx_argument(sync_node)
 	add_child(sync_node)
 	sync_node._initialize()
 	sync_node._attempt_connect()

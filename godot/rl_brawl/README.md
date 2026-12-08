@@ -13,7 +13,7 @@ Open the environment scene and edit the exported TeamConfig array:
 - team_color: overlay color for the team
 - team_texture: optional texture overlay for the team
 - team_size: number of Marios in the team
-- onnx_model_path: optional ONNX policy that drives the team (requirements in section 8 of the Godot README)
+- onnx_model_path: optional ONNX policy that drives the team (needs Godot .NET, see section 8 of the Godot README)
 
 Other useful settings are in brawl_env.gd:
 - attack_range, attack_cooldown, damage_wedges

@@ -16,6 +16,14 @@ static func load_rom() -> bool:
 			return true
 	return false
 
+## "-- --onnx=<file>" on the command line plays a trained policy instead of waiting for a
+## trainer. Call before the sync node initializes. Needs Godot .NET.
+static func apply_onnx_argument(sync: Node) -> void:
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--onnx="):
+			sync.control_mode = sync.ControlModes.ONNX_INFERENCE
+			sync.onnx_model_path = argument.trim_prefix("--onnx=")
+
 ## Call once every environment is in place and before load_static_surfaces().
 static func prepare(root: Node3D) -> void:
 	var bounds := AABB()
