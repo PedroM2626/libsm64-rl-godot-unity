@@ -29,6 +29,7 @@ runs:
   steps:
     - name: Get godot-cpp and libsm64 SHA
       shell: bash
+      working-directory: godot
       id: get_submodules_sha
       run: |
         echo "sha=$(git rev-parse @:./extension/godot-cpp)-$(git rev-parse @:./extension/libsm64)" >> $GITHUB_OUTPUT
@@ -72,6 +73,7 @@ runs:
 
     - name: Compile libsm64
       shell: bash
+      working-directory: godot
       run: |
         cd extension/libsm64
         cc --version
@@ -83,23 +85,27 @@ runs:
 
     - name: Create GDExtension folder
       shell: bash
+      working-directory: godot
       run: |
         mkdir -p addons/libsm64_godot/extension/bin
 
     - name: Copy libsm64 binary
       shell: bash
+      working-directory: godot
       if: inputs.platform != 'web'
       run: |
         cp extension/libsm64/dist/*sm64* addons/libsm64_godot/extension/bin/
 
     - name: Compile GDExtension
       shell: bash
+      working-directory: godot
       run: |
         cd extension
         scons platform=${{inputs.platform}} arch=${{inputs.arch}} target=${{inputs.target}} ${{inputs.additional}}
 
     - name: (macOS) Resolve liniking
       shell: bash
+      working-directory: godot
       if: inputs.platform == 'macos'
       run: |
         cd addons/libsm64_godot/extension/bin
@@ -138,7 +144,7 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{inputs.artifact}}
-        path: addons/libsm64_godot/extension/bin
+        path: godot/addons/libsm64_godot/extension/bin
 
     - name: Save .scons_cache directory
       uses: actions/cache/save@v4

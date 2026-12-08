@@ -1,0 +1,6 @@
+[submodule "godot/extension/godot-cpp"]
+	path = godot/extension/godot-cpp
+	url = https://github.com/godotengine/godot-cpp
+[submodule "godot/extension/libsm64"]
+	path = godot/extension/libsm64
+	url = https://github.com/libsm64/libsm64

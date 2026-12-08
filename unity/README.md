@@ -1,5 +1,7 @@
 # libsm64-unity-dev - Parkour RL Training System
 
+> This is the `unity/` folder of the [mario64-RL](../README.md) repository. Paths and commands in this document start here.
+
 A complete system for training AI agents in Super Mario 64 parkour environments using **Reinforcement Learning** (model-free and model-based), powered by [libsm64](https://github.com/libsm64/libsm64-unity) and Unity ML-Agents.
 
 ---
@@ -46,7 +48,7 @@ A complete system for training AI agents in Super Mario 64 parkour environments 
 ## Project Architecture
 
 ```
-libsm64-unity-dev/
+unity/
 ├── Assets/
 │   ├── ParkourRL/
 │   │   ├── Scripts/
@@ -119,7 +121,7 @@ libsm64-unity-dev/
 
 ## Prerequisites
 
-- **Unity**: 2019.3.10 or higher
+- **Unity**: 2022.3.62f3 (the version saved in `ProjectSettings/ProjectVersion.txt`)
 - **Python**: 3.8 or 3.9 (3.9 recommended)
 - **ROM**: Super Mario 64 US (MD5: `20b854b239203baf6c961b850a4a51a2`)
 
@@ -127,16 +129,15 @@ libsm64-unity-dev/
 
 ## Installation
 
-1. Clone with submodules:
+1. Clone the repository (the native libsm64 libraries are already in `Assets/libsm64-unity/Plugins`, so no submodules are needed):
     ```bash
-    git clone https://github.com/libsm64/libsm64-unity-dev
-    cd libsm64-unity-dev
-    git submodule update --init --recursive
+    git clone https://github.com/PedroM2626/mario64-RL.git
+    cd mario64-RL/unity
     ```
 
 2. Place the ROM `baserom.us.z64` in the project root:
     ```
-    libsm64-unity-dev/
+    unity/
     ├── baserom.us.z64    <-- Place here
     ├── Assets/
     └── ...

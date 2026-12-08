@@ -2,6 +2,9 @@
 
 Super Mario 64 com Reinforcement Learning na Godot.
 
+> Esta é a pasta `godot/` do repositório [mario64-RL](../README.md). Os caminhos
+> e comandos deste documento partem dela.
+
 Projeto que coloca o Mario do **Super Mario 64** (via emulação da engine original
 dentro da Godot) para aprender tarefas com **Reinforcement Learning**: parkour até
 um alvo, perseguição/fuga e batalhas multi-agente em times. Inclui três ambientes
@@ -108,7 +111,6 @@ junto** com os outros.
 ├── docs/                     # manual do addon (manual.md + imagens)
 ├── export_presets.cfg        # presets Win/Linux/macOS/Web
 ├── Dockerfile                # export headless via godot-ci:4.5.2
-├── .github/                  # CI: compila a GDExtension e exporta a demo
 ├── requirements*.txt         # dependências Python
 ├── logs/                     # TensorBoard/checkpoints (local, ignorado no git)
 └── models/checkpoints/       # checkpoints de modelos (local, ignorado no git)
@@ -347,8 +349,8 @@ docker build -t mario64-rl-godot .
 docker run -it mario64-rl-godot
 ```
 
-O **CI** (`.github/`) compila a GDExtension (Windows/Linux/macOS/Web), exporta
-a demo e publica os artefatos.
+O **CI** (`.github/`, na raiz do repositório) compila a GDExtension
+(Windows/Linux/macOS/Web), exporta a demo e publica os artefatos.
 
 `extension/godot-cpp` e `extension/libsm64` são submódulos, nos mesmos commits
 que a versão 2.7.2 do projeto original usa. Para compilar manualmente:

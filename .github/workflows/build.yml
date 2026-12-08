@@ -1,16 +1,19 @@
-name: 🛠️ Builds
+name: 🛠️ Godot builds
 
 on:
   push:
     paths:
-      - extension/**
+      - godot/extension/**
       - .github/actions/**
       - .github/workflows/**
   pull_request:
+    paths:
+      - godot/**
+      - .github/**
   workflow_dispatch:
 
 env:
-  SCONS_CACHE: ${{ github.workspace }}/extension/.scons-cache/
+  SCONS_CACHE: ${{ github.workspace }}/godot/extension/.scons-cache/
 
 jobs:
   sanitize_ref_name:
@@ -163,7 +166,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: ${{ github.event.repository.name }}-gdextension.*
-          path: ${{ github.workspace }}/addons/libsm64_godot/extension/bin
+          path: ${{ github.workspace }}/godot/addons/libsm64_godot/extension/bin
           merge-multiple: true
 
       - name: Install wine
@@ -180,7 +183,7 @@ jobs:
         with:
           godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.5.2-stable/Godot_v4.5.2-stable_linux.x86_64.zip
           godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.5.2-stable/Godot_v4.5.2-stable_export_templates.tpz
-          relative_project_path: ./
+          relative_project_path: ./godot
           archive_output: true
           cache: true
           wine_path: ${{ steps.wine_install.outputs.wine_path }}
@@ -221,9 +224,10 @@ jobs:
 
       - name: Copy extra files to addon
         run: |
-          cp -n '${{ github.workspace }}/LICENSE' '${{ github.workspace }}/addons/libsm64_godot/'
+          cp -n '${{ github.workspace }}/godot/LICENSE' '${{ github.workspace }}/godot/addons/libsm64_godot/'
 
       - name: Make release zip
+        working-directory: godot
         run: |
           mkdir ${{ env.release_name }}
           cp -r addons ${{ env.release_name }}
@@ -234,7 +238,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.release_name }}.zip
-          path: ${{ env.release_name }}.zip
+          path: godot/${{ env.release_name }}.zip
 
       - name: Make release
         if: startsWith(github.ref, 'refs/tags/')
@@ -242,7 +246,7 @@ jobs:
         with:
           body: See [CHANGES.md](https://github.com/Brawmario/libsm64-godot/blob/master/CHANGES.md) for details.
           files: |
-            ${{ env.release_name }}.zip
+            godot/${{ env.release_name }}.zip
             ${{ steps.demo_export.outputs.archive_directory }}/*
 
       - name: Install Butler
