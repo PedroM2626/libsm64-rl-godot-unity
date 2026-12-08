@@ -103,6 +103,9 @@ namespace LibSM64
             marioId = InvalidMarioId;
         }
 
+        /// <summary>libsm64 facing angle in radians as of the last tick (0 right after a spawn).</summary>
+        public float FaceAngle => hasGeometry ? states[1 - buffIndex].faceAngle : 0f;
+
         /// <summary>
         /// Moves Mario to a new position, resetting his native state.
         /// Safe to call before the component is enabled: it then only moves the transform.
