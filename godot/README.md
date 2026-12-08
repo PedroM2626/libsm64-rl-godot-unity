@@ -63,9 +63,9 @@ exactly:
 ```
 
 Put the file in this folder (the Godot project root) as `baserom.us.z64`. The three
-training scenes look for `res://baserom.us.z64` first and then `baserom.us.z64`
-(see `rl_parkour/main.gd`, `rl_chase/chase_main.gd`, `rl_brawl/brawl_main.gd`).
-`LibSM64Global.load_rom_file()` checks the hash.
+training scenes look for it in the project, in the working directory and next to
+the executable (`rl_common/rl_arena.gd`). `LibSM64Global.load_rom_file()` checks
+the hash.
 
 ### Python dependencies
 
@@ -257,15 +257,30 @@ Usage (`python -m rl_common.train_sb3 ...` works too):
 # Train in the editor (start the script, then press Play on the training scene)
 python rl_parkour/train.py --timesteps 1000000 --experiment_dir logs/parkour --experiment_name run1
 
-# Train with an exported binary, 4 parallel envs, 8x physics
-python rl_parkour/train.py --env_path export/linux64/libsm64-godot-demo.x86_64 \
-  --n_parallel 4 --speedup 8 --timesteps 1000000 \
+# Much faster: an exported binary, 8 instances, 16x physics
+python rl_parkour/train.py --env_path export/win64/libsm64-godot-demo.exe \
+  --n_parallel 8 --speedup 16 --timesteps 1000000 \
   --experiment_dir logs/parkour --experiment_name run1 \
   --save_model_path models/parkour_run1 --onnx_export_path models/parkour_run1.onnx
 ```
 
-A binary runs the main scene of the project, so set the training scene as the main
-scene before exporting it.
+One export serves every environment: each `train.py` tells the binary which scene
+to open (`--scene` changes it). Export from the command line, for example:
+
+```bash
+godot --headless --path . --export-release "Windows Desktop" export/win64/libsm64-godot-demo.exe
+```
+
+Parkour on a laptop (Windows, PPO on CPU), in environment steps per second:
+
+| Setup | Steps/s |
+|---|---|
+| real time (`--speedup 1`), 1 instance | 29 |
+| `--speedup 8`, 1 instance | 170 |
+| `--speedup 16`, 4 instances | 326 |
+| `--speedup 16`, 8 instances | 392 |
+
+The path of the binary cannot contain spaces (a limitation of `godot-rl`).
 
 Main flags: `--env_path` (binary; leave it out to train in the editor), `--viz`
 (show the simulation), `--n_parallel`, `--speedup`, `--seed`,
@@ -294,9 +309,11 @@ Files: `rl_brawl/train_rllib_mappo.py`, `rl_brawl/rllib_config.yaml`,
 Use a separate virtualenv with `requirements.rllib.txt`.
 
 ```bash
-# 1. Start the trainer
-python rl_brawl/train_rllib_mappo.py --config_file rl_brawl/rllib_config.yaml --experiment_dir logs/rllib
-# 2. Open Godot and press Play on rl_brawl/brawl_main.tscn
+# In the editor: start the trainer, then press Play on rl_brawl/brawl_main.tscn
+python rl_brawl/train_rllib_mappo.py --experiment_dir logs/rllib
+
+# With an exported binary (section 6), which is much faster
+python rl_brawl/train_rllib_mappo.py --env_path export/win64/libsm64-godot-demo.exe --speedup 16 --experiment_dir logs/rllib
 ```
 
 How it works:

@@ -21,7 +21,7 @@ Other useful settings are in brawl_env.gd:
 - max_enemies_observed, max_allies_observed
 
 ## Training command example
-From the `godot/` folder, with the virtualenv active and a release export of the project:
+From the `godot/` folder, with the virtualenv active and a release export of the project (`train.py` makes it open the brawl scene):
 
 ```bash
 python rl_brawl/train.py --env_path "C:/path/to/BrawlBuild.exe" --n_parallel 4 --speedup 8 --timesteps 1000000 --experiment_dir "logs/brawl" --experiment_name "brawl_run1"
