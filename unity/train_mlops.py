@@ -5,7 +5,6 @@ Usage:
   python train_mlops.py --run-id v1 --resume --env <player> --no-graphics
 
 Arguments it does not know are passed on to mlagents-learn.
-trainer_mlflow.py is a deprecated alias of this script.
 """
 import mlflow
 import subprocess

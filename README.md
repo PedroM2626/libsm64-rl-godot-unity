@@ -61,6 +61,9 @@ git log 25d855b -- Assets/ParkourRL/Scripts/MarioRLAgent.cs   # Unity
 
 ## Credits and licenses
 
+The code written for this repository is under the MIT license ([`LICENSE`](LICENSE)).
+The third-party code it includes keeps its own license:
+
 - **Godot:** built on [libsm64-godot](https://github.com/Brawmario/libsm64-godot)
   by Brawmario. License in [`godot/LICENSE`](godot/LICENSE).
 - **Unity:** uses [libsm64-unity](https://github.com/libsm64/libsm64-unity).

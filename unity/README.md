@@ -38,7 +38,6 @@ ML-Agents, Stable-Baselines3 or the PyTorch trainers in this folder.
 | Mode | Scene | Marios | Trainer |
 |---|---|---|---|
 | Parkour | `ParkourTraining.unity` | 4 parallel copies | ML-Agents PPO, with a curriculum |
-| Parkour (legacy system) | `ParkourTraining_OldSystem.unity` | 4 parallel copies | ML-Agents PPO |
 | Competitive parkour | `CompetitiveParkour.unity` | 3 on the same map | SB3 PPO + SAC + DQN, or ML-Agents |
 | Dreamer parkour | `DreamerParkour.unity` | 4 parallel copies | `train_dreamer.py` |
 | Team battle | `TeamBattle.unity` | 5 against 5 | ML-Agents MA-POCA |
@@ -56,7 +55,6 @@ unity/
 ├── Assets/
 │   ├── ParkourRL/
 │   │   ├── Scripts/            # one agent and one environment per mode
-│   │   │   ├── BackupSystem/   # legacy parkour system
 │   │   │   ├── Editor/         # player builds and scene builders
 │   │   │   └── Eval/           # OnnxEvalRunner (benchmark evaluation)
 │   │   ├── Scenes/
@@ -75,9 +73,6 @@ unity/
 ├── requirements.txt
 └── requirements-benchmark.txt
 ```
-
-`train_simultaneous_sb3.py` and `trainer_mlflow.py` are deprecated aliases of
-`train_competitive_sb3.py` and `train_mlops.py`.
 
 ---
 
@@ -172,10 +167,6 @@ timeout (30 s), depending on the progress made.
 `spawn_lesson` environment parameter, which moves the spawn point farther from
 the goal and, in later lessons, randomizes the platforms. Only the `ParkourTraining` scene reads it. The Dreamer, competitive,
 team battle and chase scenes always spawn at their own points.
-
-The legacy scene `ParkourTraining_OldSystem.unity`
-(`mario_parkour_oldsystem.yaml`) is the earlier version of this mode, with
-checkpoints (+5) in place of platform detection.
 
 ### 2. Competitive parkour (PPO, SAC, DQN)
 

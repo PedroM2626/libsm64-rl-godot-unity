@@ -2,7 +2,6 @@
 
 Scene: CompetitiveParkour.unity (behaviors MarioParkourPPO/SAC/DQN).
 Does NOT use ML-Agents YAML — bridges UnityEnvironment directly.
-train_simultaneous_sb3.py is a deprecated alias of this script.
 
 Models are saved to models/<run-id>/; continue a run with --run-id <run-id> --resume.
 """
