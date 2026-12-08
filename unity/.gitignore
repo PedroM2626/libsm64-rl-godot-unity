@@ -1,0 +1,93 @@
+# Unity generated folders
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+
+# Unity/Visual Studio generated files
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+sysinfo.txt
+ExportedObj/
+
+# Keep Unity source assets and metadata versioned
+!/Assets/
+!/Assets/**/*.meta
+!/Packages/
+!/ProjectSettings/
+
+# Editor and IDE caches
+.vs/
+.idea/
+.consulo/
+.gradle/
+/[Aa]ssets/Plugins/Editor/JetBrains*
+
+# Unity build/export artifacts
+*.apk
+*.aab
+*.unitypackage
+crashlytics-build.properties
+/[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
+/[Aa]ssets/[Ss]treamingAssets/aa.meta
+/[Aa]ssets/[Ss]treamingAssets/aa/*
+/[Aa]ssets/ML-Agents/Timers/*.json
+
+# Python environments and caches
+venv/
+.venv/
+venv_mlagents/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.db
+*.zip
+
+# Training outputs (local only — never commit runs/checkpoints/logs)
+mlruns/
+models/
+results/
+tensorboard_logs/
+Builds/
+HybridTrainingData/
+plots/
+wandb/
+runs/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Sensitive ROMs
+*.z64
+*.z64.meta
+
+backup64*
