@@ -22,6 +22,6 @@ transform = Transform3D(0.866, 0.354, -0.354, 0, 0.707, 0.707, 0.5, -0.612, 0.61
 shadow_enabled = true
 
 [node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.848, 0.53, 0, -0.53, 0.848, -8, 12, 20)
+transform = Transform3D(-1, 0, 0, 0, 0.865, 0.501, 0, 0.501, -0.865, -8, 11, -19)
 attributes = SubResource("CameraAttributes_default")
 fov = 55.0
