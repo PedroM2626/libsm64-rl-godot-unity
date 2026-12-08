@@ -7,4 +7,4 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from rl_common.train_sb3 import main
 
 if __name__ == "__main__":
-    main()
+    main(default_scene="res://rl_chase/chase_main.tscn")

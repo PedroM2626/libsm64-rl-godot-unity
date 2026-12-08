@@ -8,8 +8,9 @@ config:
   env_config:
     env_path: null
     show_window: false
-    action_repeat: 1
-    speedup: 1.0
+    # Frames per action, the same as the scene uses when it runs from the editor.
+    action_repeat: 8
+    speedup: 1
   
   # num_env_runners=0 means only the local worker runs, which creates the env
   # on port 11008 (DEFAULT_PORT + 0). This is the standard pattern for

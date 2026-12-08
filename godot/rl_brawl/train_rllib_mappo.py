@@ -37,6 +37,7 @@ if REPO_ROOT not in sys.path:
 from godot_rl.core.godot_env import GodotEnv
 from godot_rl.wrappers.petting_zoo_wrapper import GDRLPettingZooEnv
 from rl_brawl.rllib_models import CentralCriticModel
+from rl_common.launch import scene_arguments
 
 
 def build_policy_names(num_teams: int, team_size: int, num_envs: int) -> list:
@@ -132,6 +133,8 @@ if __name__ == "__main__":
     parser.add_argument("--experiment_name", default="brawl_mappo", type=str)
     parser.add_argument("--ray_temp_dir", default=None, type=str, help="Defaults to Ray's own temp dir")
     parser.add_argument("--timesteps", default=None, type=int)
+    parser.add_argument("--env_path", default=None, type=str, help="Exported binary (omit to use the editor)")
+    parser.add_argument("--speedup", default=None, type=int, help="Physics speed of the exported binary")
     # Brawl team configuration (must match the Godot scene)
     parser.add_argument("--num_teams", default=2, type=int, help="Number of teams (must match Godot scene)")
     parser.add_argument("--team_size", default=3, type=int, help="Members per team (must match Godot scene)")
@@ -145,6 +148,13 @@ if __name__ == "__main__":
         exp = yaml.safe_load(f)
 
     is_multiagent = exp["env_is_multiagent"]
+
+    env_config = exp["config"]["env_config"]
+    if args.env_path:
+        env_config["env_path"] = os.path.abspath(args.env_path)
+    if args.speedup:
+        env_config["speedup"] = args.speedup
+    env_config.update(scene_arguments(env_config.get("env_path"), "res://rl_brawl/brawl_main.tscn"))
 
     # Register custom model for MAPPO central critic
     ModelCatalog.register_custom_model("central_critic_model", CentralCriticModel)

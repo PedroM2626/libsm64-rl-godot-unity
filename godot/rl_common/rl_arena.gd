@@ -6,6 +6,15 @@ const SURFACES_GROUP := &"libsm64_static_surfaces"
 ## below the arenas Mario cannot fall off a platform.
 const DEATH_FLOOR_Y := -15.0
 const DEATH_FLOOR_MARGIN := 20.0
+const ROM_NAME := "baserom.us.z64"
+
+## Loads the ROM from the project folder, the working directory or next to the executable.
+static func load_rom() -> bool:
+	var beside_executable := OS.get_executable_path().get_base_dir().path_join(ROM_NAME)
+	for path in ["res://" + ROM_NAME, ROM_NAME, beside_executable]:
+		if FileAccess.file_exists(path) and LibSM64Global.load_rom_file(path):
+			return true
+	return false
 
 ## Call once every environment is in place and before load_static_surfaces().
 static func prepare(root: Node3D) -> void:

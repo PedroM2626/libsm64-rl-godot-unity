@@ -17,21 +17,13 @@ func _ready() -> void:
 	Engine.time_scale = time_scale
 	print("[BrawlMain] _ready started")
 	
-	var rom_path = "baserom.us.z64"
-	if FileAccess.file_exists("res://baserom.us.z64") and LibSM64Global.load_rom_file("res://baserom.us.z64"):
-		if LibSM64Global.init():
-			print("[BrawlMain] LibSM64 initialized OK")
-			_setup_envs()
-		else:
-			push_error("[BrawlMain] Failed to init LibSM64")
-	elif FileAccess.file_exists(rom_path) and LibSM64Global.load_rom_file(rom_path):
-		if LibSM64Global.init():
-			print("[BrawlMain] LibSM64 initialized OK")
-			_setup_envs()
-		else:
-			push_error("[BrawlMain] Failed to init LibSM64")
+	if not RLArena.load_rom():
+		push_error("[BrawlMain] ROM not found: put " + RLArena.ROM_NAME + " in the project folder")
+	elif not LibSM64Global.init():
+		push_error("[BrawlMain] Failed to init LibSM64")
 	else:
-		push_error("[BrawlMain] ROM not found at " + rom_path)
+		print("[BrawlMain] LibSM64 initialized OK")
+		_setup_envs()
 
 func _setup_envs() -> void:
 	print("[BrawlMain] _setup_envs: configuring %d environments" % num_envs)

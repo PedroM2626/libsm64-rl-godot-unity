@@ -17,19 +17,12 @@ func _ready() -> void:
 	sync_node = SyncScript.new()
 	add_child(sync_node)
 	
-	var rom_path = "baserom.us.z64"
-	if FileAccess.file_exists("res://baserom.us.z64") and LibSM64Global.load_rom_file("res://baserom.us.z64"):
-		if LibSM64Global.init():
-			_setup_envs()
-		else:
-			push_error("Failed to init LibSM64")
-	elif FileAccess.file_exists(rom_path) and LibSM64Global.load_rom_file(rom_path):
-		if LibSM64Global.init():
-			_setup_envs()
-		else:
-			push_error("Failed to init LibSM64")
+	if not RLArena.load_rom():
+		push_error("ROM not found: put " + RLArena.ROM_NAME + " in the project folder")
+	elif not LibSM64Global.init():
+		push_error("Failed to init LibSM64")
 	else:
-		push_error("ROM not found at " + rom_path)
+		_setup_envs()
 
 func _setup_envs() -> void:
 	base_env.env_index = 0

@@ -5,7 +5,7 @@ were byte-identical copies (228 lines each). They are now thin wrappers around
 :func:`main` in this module, so fixes only need to be applied once.
 
 Usage (from the repository root):
-    python -m rl_common.train_sb3 --env_path export/linux64/libsm64-godot-demo.x86_64 --timesteps 1000000
+    python -m rl_common.train_sb3 --env_path <binary> --scene res://rl_parkour/main.tscn --timesteps 1000000
 or via the backwards-compatible wrappers:
     python rl_parkour/train.py --env_path <binary> ...
     python rl_chase/train.py --env_path <binary> ...
@@ -23,6 +23,8 @@ from stable_baselines3.common.vec_env.vec_monitor import VecMonitor
 from godot_rl.core.utils import can_import
 from godot_rl.wrappers.onnx.stable_baselines_export import export_model_as_onnx
 from godot_rl.wrappers.stable_baselines_wrapper import StableBaselinesGodotEnv
+
+from rl_common.launch import scene_arguments
 
 # To download the env source and binary:
 # 1.  gdrl.env_from_hub -r edbeeching/godot_rl_BallChase
@@ -116,6 +118,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--speedup", default=1, type=int, help="Whether to speed up the physics in the env")
     parser.add_argument(
+        "--scene",
+        default=None,
+        type=str,
+        help="Scene the binary opens, e.g. res://rl_parkour/main.tscn. The train.py of each environment sets it.",
+    )
+    parser.add_argument(
         "--n_parallel",
         default=1,
         type=int,
@@ -147,8 +155,9 @@ def linear_schedule(initial_value: float) -> Callable[[float], float]:
     return func
 
 
-def main(argv: Optional[List[str]] = None):
+def main(argv: Optional[List[str]] = None, default_scene: Optional[str] = None):
     parser = build_parser()
+    parser.set_defaults(scene=default_scene)
     args, _extras = parser.parse_known_args(argv)
 
     def handle_onnx_export(model):
@@ -184,7 +193,12 @@ def main(argv: Optional[List[str]] = None):
         print("Info: Using --viz without --env_path set has no effect, in-editor training will always render.")
 
     env = StableBaselinesGodotEnv(
-        env_path=args.env_path, show_window=args.viz, seed=args.seed, n_parallel=args.n_parallel, speedup=args.speedup
+        env_path=args.env_path,
+        show_window=args.viz,
+        seed=args.seed,
+        n_parallel=args.n_parallel,
+        speedup=args.speedup,
+        **scene_arguments(args.env_path, args.scene),
     )
     env = VecMonitor(env)
 

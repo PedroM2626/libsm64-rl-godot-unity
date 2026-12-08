@@ -52,7 +52,9 @@ __pycache__/
 .pytest_cache/
 
 # Local RL artefacts: training logs, temp extractions, vendored zips
-logs/
+logs/*
+# Keeps Godot from importing the training logs as project files.
+!logs/.gdignore
 godot_rl_temp/
 godot_rl.zip
 models/checkpoints/*
