@@ -1,5 +1,5 @@
 # Creates venv_mlagents and installs the pinned training dependencies.
-# ML-Agents 0.28 needs Python 3.8 or 3.9 (see setup_python38.ps1 to install 3.8).
+# ML-Agents 1.1.0 needs Python 3.10 (see setup_python310.ps1 to install it).
 #
 #   .\setup_training_env.ps1               training dependencies
 #   .\setup_training_env.ps1 -Benchmark    also the PPO benchmark dependencies
@@ -18,20 +18,23 @@ if ($Recreate -and (Test-Path $venvPath)) {
     Remove-Item -Recurse -Force $venvPath
 }
 
-if (-not (Test-Path $venvPython)) {
+if (Test-Path $venvPython) {
+    & $venvPython -c "import sys; sys.exit(sys.version_info[:2] != (3, 10))"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "venv_mlagents was not made with Python 3.10. Run .\setup_training_env.ps1 -Recreate" -ForegroundColor Red
+        exit 1
+    }
+}
+else {
     $pythonExe = $null
     $pythonArgs = @()
-    foreach ($candidate in "C:\Python38\python.exe", "C:\Python39\python.exe") {
-        if (Test-Path $candidate) { $pythonExe = $candidate; break }
-    }
+    if (Test-Path "C:\Python310\python.exe") { $pythonExe = "C:\Python310\python.exe" }
     if (-not $pythonExe -and (Get-Command py -ErrorAction SilentlyContinue)) {
-        foreach ($version in "-3.8", "-3.9") {
-            & py $version -c "pass" 2>$null
-            if ($LASTEXITCODE -eq 0) { $pythonExe = "py"; $pythonArgs = @($version); break }
-        }
+        & py -3.10 -c "pass" 2>$null
+        if ($LASTEXITCODE -eq 0) { $pythonExe = "py"; $pythonArgs = @("-3.10") }
     }
     if (-not $pythonExe) {
-        Write-Host "Python 3.8 or 3.9 not found. Run .\setup_python38.ps1 first." -ForegroundColor Red
+        Write-Host "Python 3.10 not found. Run .\setup_python310.ps1 first." -ForegroundColor Red
         exit 1
     }
 

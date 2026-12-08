@@ -79,8 +79,11 @@ unity/
 ## Requirements
 
 - **Unity** 2022.3.62f3 (the version in `ProjectSettings/ProjectVersion.txt`)
-- **Python** 3.8 or 3.9 (ML-Agents 0.28 does not run on newer versions; the pins
-  were tested with 3.8.10)
+- **Python** 3.10.1 to 3.10.12, the only versions ML-Agents 1.1.0 installs on (the
+  pins were tested with 3.10.11). Python 3.10 stopped receiving security updates in
+  October 2026
+- The Unity side stays on the **ML-Agents 2.0.2** package, which speaks the same
+  protocol as the 1.1.0 trainer and loads the ONNX models it exports
 - **Super Mario 64 ROM (USA)**, not included, MD5
   `20b854b239203baf6c961b850a4a51a2`
 
@@ -103,9 +106,9 @@ unity/
    .\setup_training_env.ps1
    ```
 
-   Add `-Benchmark` for the benchmark dependencies, `-Recreate` to start over. If
-   neither Python 3.8 nor 3.9 is installed, run `.\setup_python38.ps1` or
-   `.\setup_python39.ps1` first. To install by hand:
+   Add `-Benchmark` for the benchmark dependencies, `-Recreate` to start over (also
+   needed for a virtualenv made with an older Python). If Python 3.10 is not
+   installed, run `.\setup_python310.ps1` first. To install by hand:
    `pip install -r requirements.txt`.
 
 4. Open the `unity/` folder in the Unity Editor.
@@ -467,8 +470,8 @@ ML-Agents writes its own TensorBoard files to `results/`.
 |---|---|
 | The trainer times out waiting for Unity | start the trainer first, then press Play; check that the open scene matches the config |
 | Mario spawns and does not move, or "ROM not found" | `baserom.us.z64` must be in `unity/` (Editor) or next to the player executable |
-| `mlagents` does not install | use Python 3.8 or 3.9 (`.\setup_training_env.ps1 -Recreate`) |
-| `module 'numpy' has no attribute 'float'` | keep `numpy==1.23.5` from `requirements.txt` |
+| `mlagents` does not install | use Python 3.10 (`.\setup_training_env.ps1 -Recreate`) |
+| RLlib: `module 'pyarrow' has no attribute 'PyExtensionType'` | keep `pyarrow<21` from `requirements-benchmark.txt` |
 | RLlib: `cannot import name 'packaging' from 'pkg_resources'` | keep `setuptools==69.5.1` from `requirements-benchmark.txt` |
 | Unity stutters during chase training | lower `time_scale` or raise `steps_per_update` in `config/chase_training_sac.yaml` |
 

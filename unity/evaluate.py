@@ -96,8 +96,8 @@ class MLAgentsPolicy:
         # Prefer deterministic_* heads when present (ML-Agents export convention).
         self.cont_name = next((n for n, s in outs if "deterministic_continuous" in n),
                               next((n for n, s in outs if "continuous" in n and "shape" not in n), None))
-        self.disc_name = next((n for n, s in outs if "deterministic_discrete" in n or
-                               (n.startswith("discrete") and "shape" not in n)), None)
+        self.disc_name = next((n for n, s in outs if "deterministic_discrete" in n),
+                              next((n for n, s in outs if n.startswith("discrete") and "shape" not in n), None))
         if self.cont_name is None:
             raise RuntimeError(f"Cannot find continuous head in {outs}")
 

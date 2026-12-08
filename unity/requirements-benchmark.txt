@@ -8,9 +8,9 @@
 # and gymnasium. The vendored file only needs:
 tyro
 
-# RLlib: ray 2.9.0 is the last release supporting Python 3.8. It is installed without
-# the [rllib] extra, which would replace the pinned gymnasium; what RLlib imports is
-# listed here instead.
+# RLlib: benchmarks/ppo_rllib.py is written for the ray 2.9 API. It is installed
+# without the [rllib] extra, which would replace the pinned gymnasium; what RLlib
+# imports is listed here instead.
 ray==2.9.0
 jsonschema
 msgpack>=1.0,<2.0
@@ -23,5 +23,7 @@ aiosignal
 frozenlist
 aiohttp
 opencv-python-headless
+# ray 2.9 uses pyarrow.PyExtensionType, which pyarrow 21 removed.
+pyarrow<21
 # ray 2.9 imports pkg_resources._vendor, which newer setuptools releases removed.
 setuptools==69.5.1

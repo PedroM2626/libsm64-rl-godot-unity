@@ -42,7 +42,7 @@ named `baserom.us.z64` in `godot/` and another in `unity/`.
 ## Python
 
 Use one virtual environment per project, because the dependencies differ: Python
-3.11 for Godot and 3.8 or 3.9 for Unity.
+3.11 for Godot and 3.10 for Unity.
 
 ## History
 

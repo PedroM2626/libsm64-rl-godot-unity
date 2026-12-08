@@ -2,11 +2,10 @@
 # Source: https://github.com/vwxyzjn/cleanrl/blob/master/cleanrl/ppo_continuous_action.py
 # (fetched 2026-09-12; docs: https://docs.cleanrl.dev/rl-algorithms/ppo/#ppo_continuous_actionpy)
 #
-# WHY VENDOR: the training venv is Python 3.8 (required by ML-Agents 0.28) and the
-# newest CleanRL pip-installable on 3.8 (1.2.0) would downgrade stable-baselines3
-# 2.4.1 -> 1.2.0 and gymnasium 1.0.0 -> 0.28.1 (verified via `pip install --dry-run`),
-# breaking the validated SB3 setup. Vendoring this single file keeps CleanRL's EXACT
-# algorithm while touching nothing else. `tyro` is pip-installed so even the CLI works.
+# WHY VENDOR: the CleanRL package on PyPI (1.2.0) pins old releases of
+# stable-baselines3 and gymnasium, which would break the SB3 setup of this project.
+# Vendoring this single file keeps CleanRL's EXACT algorithm while touching nothing
+# else. `tyro` is pip-installed so even the CLI works.
 #
 # ADAPTATIONS vs upstream (marked ADAPT below, nothing else changed):
 #   1. HIDDEN = 256 (upstream hardcodes 64 in Agent). Benchmark fairness requires the

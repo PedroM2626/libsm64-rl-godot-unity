@@ -1,19 +1,20 @@
-# Pinned for reproducibility: Python 3.8 (tested with 3.8.10) + ML-Agents 0.28.
+# Pinned for reproducibility: Python 3.10 (tested with 3.10.11) + ML-Agents 1.1.0,
+# which only installs on Python 3.10.1 to 3.10.12.
 # torch 2.2 CUDA wheels need the matching torchvision; CPU-only installs use the same pins.
 mlflow>=2.0.0
-mlagents==0.28.0
-mlagents-envs==0.28.0
+mlagents==1.1.0
+mlagents-envs==1.1.0
 torch==2.2.0
 torchvision==0.17.0
 stable-baselines3==2.3.2
 gymnasium==0.29.1
 shimmy>=1.0.0
 protobuf<=3.20.3
-onnx==1.16.0
+onnx==1.15.0
 onnxruntime>=1.17.0
 pyyaml>=6.0
 tensorboard>=2.12.0
-# numpy<1.24: the mlagents 0.28 trainers use np.float, which numpy 1.24 removed.
+# numpy<1.24 is required by mlagents 1.1.0.
 numpy==1.23.5
 pillow>=9.0.0
 matplotlib>=3.5.0
