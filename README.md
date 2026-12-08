@@ -3,6 +3,10 @@
 Reinforcement Learning with **Super Mario 64's Mario physics** in two engines,
 Godot and Unity.
 
+![Trained agents jumping across platforms to reach a goal](docs/agents.gif)
+
+*A policy trained on the [comparison task](comparison), playing in Godot.*
+
 This is **not** the game, a port of it or an emulator. Both projects use
 [libsm64](https://github.com/libsm64/libsm64), which exposes Mario's movement code
 as a library, to drive a Mario inside scenes built for training agents. You need
