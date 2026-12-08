@@ -11,7 +11,7 @@ public class Spinner : MonoBehaviour
         terrain = GetComponent<LibSM64.SM64DynamicTerrain>();
         if (terrain == null)
         {
-            Debug.Log("[Spinner] SM64DynamicTerrain nao encontrado neste objeto. Spinner desabilitado para este objeto.");
+            Debug.Log("[Spinner] No SM64DynamicTerrain on this object; Spinner disabled.");
             enabled = false;
         }
     }

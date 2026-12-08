@@ -1,15 +1,14 @@
 using UnityEngine;
 using LibSM64;
-using Unity.MLAgents;
 using Unity.MLAgents.Policies;
 using Unity.MLAgents.Actuators;
 
 namespace ParkourRL
 {
     /// <summary>
-    /// 1v1 chase environment: a pursuer must reach the fugitive
-    /// com golpes (soco/chute/rasteira), enquanto o fugitivo tenta sobreviver.
-    /// Treino descentralizado com duas policies SAC.
+    /// 1v1 chase environment: the pursuer must land an attack (kick or stomp) on the
+    /// fugitive, while the fugitive tries to survive until the time runs out.
+    /// Decentralized training with two SAC policies.
     /// </summary>
     public class ChaseTrainingEnvironment : MonoBehaviour
     {
@@ -41,8 +40,6 @@ namespace ParkourRL
         [SerializeField] private float attackDistance = 2.5f;
         [Tooltip("Maximum distance for a kick to hit (slightly smaller than stomp).")]
         [SerializeField] private float kickHitDistance = 2f;
-        [Tooltip("Knockback force applied to fugitive when hit.")]
-        [SerializeField] private float knockbackForce = 5f;
 
         [Header("Visual")]
         [SerializeField] private Color pursuerColor = Color.red;
@@ -55,28 +52,15 @@ namespace ParkourRL
         private Material fugitiveRuntimeMaterial;
         private Texture2D pursuerRuntimeTexture;
         private Texture2D fugitiveRuntimeTexture;
-        // Track which BehaviorParameters have already been sanitized to avoid reprocessing
-        private System.Collections.Generic.HashSet<int> sanitizedBPInstanceIDs = new System.Collections.Generic.HashSet<int>();
-        // Track which behavior names have already produced a warning to rate-limit logs
-        private System.Collections.Generic.HashSet<string> warnedBehaviorNames = new System.Collections.Generic.HashSet<string>();
         private float battleStartTime;
         private float lastSpawnTime;
-        private bool duelActive = true;
-        private bool hasSpawned;
+        private bool duelActive;
 
         void Start()
         {
             EnsureAllMeshColliders();
             SM64Context.RefreshStaticTerrain();
-            SanitizeBehaviorParameters();
-
-            if (!hasSpawned)
-            {
-                hasSpawned = true;
-                Invoke(nameof(SpawnDuelAgents), 0.5f);
-            }
-
-            battleStartTime = Time.time;
+            Invoke(nameof(SpawnDuelAgents), 0.5f);
         }
 
         void FixedUpdate()
@@ -94,7 +78,7 @@ namespace ParkourRL
                 ResolveTimeout();
             }
 
-            // Limpar flags de ataque after o processamento deste frame
+            // Attacks are consumed once processed
             pursuer?.ClearAttackFlags();
             fugitive?.ClearAttackFlags();
         }
@@ -126,7 +110,7 @@ namespace ParkourRL
 #endif
                 if (marioPrefab == null)
                 {
-                    Debug.LogError("[ChaseTraining] Mario prefab nao encontrado.");
+                    Debug.LogError("[ChaseTraining] Mario prefab not found.");
                     return;
                 }
             }
@@ -139,43 +123,23 @@ namespace ParkourRL
             ApplySpawnJitter(ref pursuerSpawnPos, ref fugitiveSpawnPos);
 
             if (pursuer == null)
-            {
                 pursuer = SpawnMario("Pursuer", ChaseRole.Pursuer, pursuerSpawnPos, pursuerRuntimeMaterial, PursuerBehaviorName);
-            }
             if (fugitive == null)
-            {
                 fugitive = SpawnMario("Fugitive", ChaseRole.Fugitive, fugitiveSpawnPos, fugitiveRuntimeMaterial, FugitiveBehaviorName);
-            }
 
-            if (pursuer != null)
-            {
-                pursuer.gameObject.SetActive(true);
-                SM64Mario sm64 = pursuer.GetComponent<SM64Mario>();
-                if (sm64 != null) sm64.Teleport(pursuerSpawnPos);
-                else pursuer.transform.position = pursuerSpawnPos;
-            }
-            if (fugitive != null)
-            {
-                fugitive.gameObject.SetActive(true);
-                SM64Mario sm64 = fugitive.GetComponent<SM64Mario>();
-                if (sm64 != null) sm64.Teleport(fugitiveSpawnPos);
-                else fugitive.transform.position = fugitiveSpawnPos;
-            }
+            pursuer.opponent = fugitive;
+            fugitive.opponent = pursuer;
+            pursuer.GetComponent<SM64Mario>().Teleport(pursuerSpawnPos);
+            fugitive.GetComponent<SM64Mario>().Teleport(fugitiveSpawnPos);
 
-            if (pursuer != null && fugitive != null)
-            {
-                pursuer.opponent = fugitive;
-                fugitive.opponent = pursuer;
-                duelActive = true;
-                lastSpawnTime = Time.time;
-                battleStartTime = Time.time;
-                pursuer.ResetForNewEpisode();
-                fugitive.ResetForNewEpisode();
-                if (enableEpisodeLogs)
-                {
-                    Debug.Log($"[ChaseTraining] Episodio started: Pursuer vs Fugitive. Distancia inicial={(Vector3.Distance(pursuerSpawnPos, fugitiveSpawnPos)):F2}");
-                }
-            }
+            lastSpawnTime = Time.time;
+            battleStartTime = Time.time;
+            pursuer.ResetForNewEpisode();
+            fugitive.ResetForNewEpisode();
+            duelActive = true;
+
+            if (enableEpisodeLogs)
+                Debug.Log($"[ChaseTraining] Episode started. Initial distance={Vector3.Distance(pursuerSpawnPos, fugitiveSpawnPos):F2}");
         }
 
         private void EnsureRuntimeVisualResources(Material matBase)
@@ -244,7 +208,7 @@ namespace ParkourRL
 
             marioObj.AddComponent<MarioInputProvider>();
             SM64Mario sm64Mario = marioObj.AddComponent<SM64Mario>();
-            ApplyMarioMaterial(marioObj, sm64Mario, runtimeMaterial);
+            ApplyMarioMaterial(sm64Mario, runtimeMaterial);
 
             SphereCollider combatCollider = marioObj.AddComponent<SphereCollider>();
             combatCollider.radius = 1.5f;
@@ -278,64 +242,14 @@ namespace ParkourRL
 
             if (enableEpisodeLogs)
             {
-                Debug.Log($"[ChaseTraining] Configurado {label}: behavior={bp.BehaviorName}, cont={bp.BrainParameters.ActionSpec.NumContinuousActions}, disc={bp.BrainParameters.ActionSpec.NumDiscreteActions}, team={bp.TeamId}");
+                Debug.Log($"[ChaseTraining] Configured {label}: behavior={bp.BehaviorName}, cont={bp.BrainParameters.ActionSpec.NumContinuousActions}, disc={bp.BrainParameters.ActionSpec.NumDiscreteActions}, team={bp.TeamId}");
             }
 
             marioObj.SetActive(true);
             return chaseAgent;
         }
 
-        private void SanitizeBehaviorParameters()
-        {
-            BehaviorParameters[] allBehaviorParameters = FindObjectsOfType<BehaviorParameters>();
-            foreach (BehaviorParameters bp in allBehaviorParameters)
-            {
-                if (bp == null)
-                    continue;
-
-                // Skip already sanitized instances
-                int id = bp.GetInstanceID();
-                if (sanitizedBPInstanceIDs.Contains(id))
-                    continue;
-
-                // Only sanitize BehaviorParameters that belong to our environment-managed agents.
-                // Criteria: has a ChaseAgent on the same GameObject OR the GameObject name follows the spawned Mario_* pattern.
-                var go = bp.gameObject;
-                bool belongsToEnvironment = false;
-                if (go != null)
-                {
-                    if (go.GetComponent<ChaseAgent>() != null)
-                        belongsToEnvironment = true;
-                    else if (!string.IsNullOrEmpty(go.name) && go.name.StartsWith("Mario_"))
-                        belongsToEnvironment = true;
-                }
-
-                if (!belongsToEnvironment)
-                    continue;
-
-                ActionSpec spec = bp.BrainParameters.ActionSpec;
-                if (spec.NumContinuousActions <= 0 && spec.NumDiscreteActions <= 0)
-                {
-                    bp.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(ContinuousActionSize);
-                    if (string.IsNullOrWhiteSpace(bp.BehaviorName))
-                    {
-                        bp.BehaviorName = PursuerBehaviorName;
-                    }
-
-                    // Log the correction once per behavior name to avoid console spam
-                    string bname = string.IsNullOrWhiteSpace(bp.BehaviorName) ? "<unnamed>" : bp.BehaviorName;
-                    if (!warnedBehaviorNames.Contains(bname))
-                    {
-                        Debug.LogWarning($"[ChaseTraining] ActionSpec vazio detectado e corrigido em '{bname}'.");
-                        warnedBehaviorNames.Add(bname);
-                    }
-                }
-
-                sanitizedBPInstanceIDs.Add(id);
-            }
-        }
-
-        private void ApplyMarioMaterial(GameObject marioObj, SM64Mario sm64Mario, Material runtimeMaterial)
+        private void ApplyMarioMaterial(SM64Mario sm64Mario, Material runtimeMaterial)
         {
             if (runtimeMaterial == null)
                 return;
@@ -346,14 +260,6 @@ namespace ParkourRL
             var materialField = typeof(SM64Mario).GetField("material", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             if (materialField != null)
                 materialField.SetValue(sm64Mario, runtimeMaterial);
-
-            Transform rendererChild = marioObj.transform.Find("MARIO");
-            if (rendererChild != null)
-            {
-                MeshRenderer mr = rendererChild.GetComponent<MeshRenderer>();
-                if (mr != null)
-                    mr.material = runtimeMaterial;
-            }
         }
 
         private Vector3 GetSpawnPosition(Transform spawnPoint)
@@ -366,10 +272,7 @@ namespace ParkourRL
 
         private void ProcessCombatCollision()
         {
-            if (pursuer == null || fugitive == null)
-                return;
-
-            // Evita captura instantanea durante o settling do spawn/fisica.
+            // No instant catch while the physics settles after a spawn.
             if (Time.time - lastSpawnTime < catchGraceAfterSpawn)
                 return;
 
@@ -379,7 +282,7 @@ namespace ParkourRL
             bool attackLanded = false;
             if (dist <= attackDistance && pursuer.attackExecutedThisFrame)
             {
-                // Kick precisa estar mais next que stomp
+                // A kick needs to be closer than a stomp
                 if (pursuer.lastKickPressed && dist <= kickHitDistance)
                     attackLanded = true;
                 if (pursuer.lastStompPressed && dist <= attackDistance)
@@ -389,29 +292,9 @@ namespace ParkourRL
             if (!attackLanded)
                 return;
 
-            // Aplicar knockback no fugitivo para feedback visual/fisico
-            Vector3 toFugitive = fugitive.transform.position - pursuer.transform.position;
-            Vector3 knockbackDir = toFugitive.sqrMagnitude > 0.001f ? toFugitive.normalized : Vector3.forward;
-            ApplyKnockback(fugitive, knockbackDir * knockbackForce);
-
             pursuer.OnSuccessfulHit(0.8f);
             fugitive.AddReward(-1.2f);
             ResolvePursuerVictory();
-        }
-
-        private void ApplyKnockback(ChaseAgent agent, Vector3 force)
-        {
-            if (agent == null) return;
-            SM64Mario sm64 = agent.GetComponent<SM64Mario>();
-            if (sm64 != null)
-            {
-                Vector3 newPos = agent.transform.position + force;
-                sm64.Teleport(newPos);
-            }
-            else
-            {
-                agent.transform.position += force;
-            }
         }
 
         private void ResolvePursuerVictory()
@@ -438,18 +321,10 @@ namespace ParkourRL
 
         private void EndAndReset()
         {
-            if (pursuer != null && pursuer.isActiveAndEnabled)
-                pursuer.EndEpisode();
-            if (fugitive != null && fugitive.isActiveAndEnabled)
-                fugitive.EndEpisode();
-
-            CancelInvoke(nameof(ResetDuel));
-            Invoke(nameof(ResetDuel), 1f);
-        }
-
-        private void ResetDuel()
-        {
-            duelActive = true;
+            // End first, so the terminal observations show the final positions, then respawn
+            // right away: the new episode has already started.
+            pursuer.EndEpisode();
+            fugitive.EndEpisode();
             SpawnDuelAgents();
         }
 

@@ -1,417 +1,421 @@
-# mario64-RL-godot
+# libsm64 RL: Godot
 
-Super Mario 64 com Reinforcement Learning na Godot.
+Reinforcement Learning with Super Mario 64's Mario physics in Godot.
 
-> Esta é a pasta `godot/` do repositório [mario64-RL](../README.md). Os caminhos
-> e comandos deste documento partem dela.
+> This is the `godot/` folder of
+> [libsm64-rl-godot-unity](../README.md). Paths and commands in this document are
+> relative to it.
 
-Projeto que coloca o Mario do **Super Mario 64** (via emulação da engine original
-dentro da Godot) para aprender tarefas com **Reinforcement Learning**: parkour até
-um alvo, perseguição/fuga e batalhas multi-agente em times. Inclui três ambientes
-de treino, scripts de treinamento com **Stable-Baselines3 (PPO)** e **RLlib
-(MAPPO com crítico centralizado)** e exportação de políticas em **ONNX**
-(rodá-las dentro da Godot tem requisitos extras, ver §8).
+This is **not** Super Mario 64 or a port of it. Through
+[libsm64](https://github.com/libsm64/libsm64), Mario's movement code runs inside
+ordinary Godot scenes, and agents learn tasks with it: running to a goal, chasing
+and fleeing, and team battles. The project has three training environments,
+training scripts for **Stable-Baselines3 (PPO)** and **RLlib (MAPPO with a
+centralized critic)**, and **ONNX** export of the policies (running them inside
+Godot has extra requirements, see section 8).
 
-> **Créditos ao projeto original:** a base deste repositório — o addon
-> `libsm64_godot`, a GDExtension, as cenas demo e o manual — é o trabalho
-> **[libsm64-godot](https://github.com/Brawmario/libsm64-godot)** de
-> **Brawmario**, que por sua vez usa a **[libsm64](https://github.com/libsm64/libsm64)**
-> (engine do SM64 como biblioteca). A camada de RL (`rl_parkour`, `rl_chase`,
-> `rl_brawl`, `rl_common`, integração com Godot RL Agents / SB3 / RLlib) foi
-> desenvolvida sobre essa base neste repositório. Todo o mérito pela integração
-> SM64 ↔ Godot pertence aos autores originais; veja a seção [Créditos](#créditos).
-
----
-
-## Índice
-
-1. [Requisitos](#1-requisitos)
-2. [Estrutura do projeto](#2-estrutura-do-projeto)
-3. [Começando (Godot)](#3-começando-godot)
-4. [O addon libsm64_godot (resumo)](#4-o-addon-libsm64_godot-resumo)
-5. [Ambientes de RL](#5-ambientes-de-rl)
-6. [Treinamento com Stable-Baselines3 (single-agent)](#6-treinamento-com-stable-baselines3-single-agent)
-7. [Treinamento multi-agente com RLlib / MAPPO (brawl)](#7-treinamento-multi-agente-com-rllib--mappo-brawl)
-8. [Inferência (usar um modelo treinado)](#8-inferência-usar-um-modelo-treinado)
-9. [Export, Docker e CI](#9-export-docker-e-ci)
-10. [Notas técnicas de arquitetura](#10-notas-técnicas-de-arquitetura)
-11. [Solução de problemas](#11-solução-de-problemas)
-12. [Créditos](#créditos)
+> **Credit to the original project:** the base of this folder (the `libsm64_godot`
+> addon, the GDExtension, the demo scenes and the manual) is
+> **[libsm64-godot](https://github.com/Brawmario/libsm64-godot)** by
+> **Brawmario**, which in turn uses **[libsm64](https://github.com/libsm64/libsm64)**.
+> The RL layer (`rl_parkour`, `rl_chase`, `rl_brawl`, `rl_common` and the Godot RL
+> Agents / SB3 / RLlib integration) was built on top of it here. All the credit for
+> the SM64 and Godot integration goes to the original authors, see
+> [Credits](#credits).
 
 ---
 
-## 1. Requisitos
+## Contents
 
-| Componente | Versão / detalhe |
+1. [Requirements](#1-requirements)
+2. [Project layout](#2-project-layout)
+3. [Getting started (Godot)](#3-getting-started-godot)
+4. [The libsm64_godot addon](#4-the-libsm64_godot-addon)
+5. [RL environments](#5-rl-environments)
+6. [Training with Stable-Baselines3](#6-training-with-stable-baselines3)
+7. [Multi-agent training with RLlib / MAPPO (brawl)](#7-multi-agent-training-with-rllib--mappo-brawl)
+8. [Inference (using a trained model)](#8-inference-using-a-trained-model)
+9. [Export and CI](#9-export-and-ci)
+10. [Architecture notes](#10-architecture-notes)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Credits](#credits)
+
+---
+
+## 1. Requirements
+
+| Component | Version / detail |
 |---|---|
-| Godot Engine | **4.5.2** (projeto usa `config/features=4.5`) |
-| GDExtension compilada | em `addons/libsm64_godot/extension/bin`; **os binários não são versionados**: copie de uma build do projeto original ou compile (§9) |
-| Python (treino) | **3.11**, em um venv criado por você (ver abaixo) |
-| ROM Super Mario 64 (USA) | SHA-256 `17ce0773…bb21d91` (ver abaixo; **não acompanha o repo**) |
-| GPU | opcional (PyTorch usa CUDA se disponível; CPU funciona) |
+| Godot Engine | **4.5.2** (the project uses `config/features=4.5`) |
+| Compiled GDExtension | in `addons/libsm64_godot/extension/bin`; **the binaries are not in the repository**: copy them from a build of the original project or compile them (section 9) |
+| Python (training) | **3.11**, in a virtualenv you create (see below) |
+| Super Mario 64 ROM (USA) | SHA-256 `17ce0773…bb21d91` (see below; **not included**) |
+| GPU | optional (PyTorch uses CUDA when available; CPU works) |
 
-### ROM do Super Mario 64 (USA)
+### Super Mario 64 ROM (USA)
 
-Por motivos legais, a ROM **não** é distribuída aqui (o arquivo `baserom.us.z64`
-é ignorado pelo git). Para rodar qualquer cena você precisa de uma ROM USA do
-SM64 cujo SHA-256 seja exatamente:
+For legal reasons the ROM is **not** distributed here (git ignores
+`baserom.us.z64`). To run any scene you need a USA ROM of SM64 whose SHA-256 is
+exactly:
 
 ```
 17ce077343c6133f8c9f2d6d6d9a4ab62c8cd2aa57c40aea1f490b4c8bb21d91
 ```
 
-Coloque o arquivo como `baserom.us.z64` na **raiz do projeto** — as três cenas
-de treino procuram primeiro `res://baserom.us.z64` e depois `baserom.us.z64`
-(ver `rl_parkour/main.gd`, `rl_chase/chase_main.gd`, `rl_brawl/brawl_main.gd`).
-A verificação do hash é feita por `LibSM64Global.load_rom_file()`.
+Put the file in this folder (the Godot project root) as `baserom.us.z64`. The three
+training scenes look for `res://baserom.us.z64` first and then `baserom.us.z64`
+(see `rl_parkour/main.gd`, `rl_chase/chase_main.gd`, `rl_brawl/brawl_main.gd`).
+`LibSM64Global.load_rom_file()` checks the hash.
 
-### Dependências Python
+### Python dependencies
 
-São duas pilhas, cada uma no seu venv:
+There are two stacks, each in its own virtualenv:
 
-| Arquivo | Para quê |
+| File | Used for |
 |---|---|
-| `requirements.txt` | treino com Stable-Baselines3 (§6) |
-| `requirements.rllib.txt` | MAPPO com RLlib (§7); inclui o anterior e fixa o Ray 2.48.0 |
+| `requirements.txt` | Stable-Baselines3 training (section 6) |
+| `requirements.rllib.txt` | RLlib MAPPO (section 7); includes the file above and pins Ray 2.48.0 |
 
 ```powershell
 py -3.11 -m venv .venv
+```
+
+```powershell
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-No Linux/macOS: `python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
+On Linux/macOS: `python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 
-Os pins partem do `godot-rl==0.8.2`, que exige `stable-baselines3<=2.4.0` e
-`gymnasium<=1.0.0`; os comentários dos arquivos explicam os demais.
-
-Existe ainda o `requirements.mappo.txt`, um ambiente **legado e isolado**
-(Ray 1.8 + MARLlib + `gym==0.20`) que nenhum script atual usa: **não instale
-junto** com os outros.
+The pins start from `godot-rl==0.8.2`, which requires `stable-baselines3<=2.4.0`
+and `gymnasium<=1.0.0`; the comments in the files explain the rest.
 
 ---
 
-## 2. Estrutura do projeto
+## 2. Project layout
 
 ```
 .
 ├── addons/
-│   ├── libsm64_godot/        # addon SM64 (projeto original Brawmario)
+│   ├── libsm64_godot/        # SM64 addon (original project by Brawmario)
 │   │   ├── static/           # LibSM64Global (ROM, init/terminate)
-│   │   ├── libsm64_mario/    # LibSM64Mario (Node3D do Mario)
-│   │   ├── handlers/         # superfícies estáticas e objetos móveis
-│   │   ├── components/       # propriedades físicas das superfícies
-│   │   └── extension/        # .gdextension (binários em bin/, não versionados)
-│   └── godot_rl_agents/      # addon de RL (controllers, sensores, sync, ONNX)
-├── extension/                # fontes C++ da GDExtension (SConstruct, src/, doc_classes/)
-├── libsm64_godot_demo/       # cenas demo do addon original
-├── rl_parkour/               # ambiente 1: correr até o alvo
-├── rl_chase/                 # ambiente 2: perseguição (chaser × runner)
-├── rl_brawl/                 # ambiente 3: batalha multi-agente em times
-├── rl_common/                # treino SB3 (train_sb3.py) e preparo das arenas (rl_arena.gd)
-├── docs/                     # manual do addon (manual.md + imagens)
-├── export_presets.cfg        # presets Win/Linux/macOS/Web
-├── Dockerfile                # export headless via godot-ci:4.5.2
-├── requirements*.txt         # dependências Python
-├── logs/                     # TensorBoard/checkpoints (local, ignorado no git)
-└── models/checkpoints/       # checkpoints de modelos (local, ignorado no git)
+│   │   ├── libsm64_mario/    # LibSM64Mario (Mario's Node3D)
+│   │   ├── handlers/         # static surfaces and moving objects
+│   │   ├── components/       # physical properties of the surfaces
+│   │   └── extension/        # .gdextension (binaries in bin/, not in git)
+│   └── godot_rl_agents/      # RL addon (controllers, sensors, sync, ONNX)
+├── extension/                # C++ sources of the GDExtension (SConstruct, src/, doc_classes/)
+├── libsm64_godot_demo/       # demo scenes of the original addon
+├── rl_parkour/               # environment 1: run to the goal
+├── rl_chase/                 # environment 2: chaser against runner
+├── rl_brawl/                 # environment 3: multi-agent team battle
+├── rl_common/                # SB3 training (train_sb3.py) and arena setup (rl_arena.gd)
+├── docs/                     # addon manual (manual.md and images)
+├── export_presets.cfg        # Windows / Linux / macOS / Web presets
+├── requirements*.txt         # Python dependencies
+├── logs/                     # TensorBoard and checkpoints (local, ignored by git)
+└── models/checkpoints/       # model checkpoints (local, ignored by git)
 ```
 
-Cena principal do projeto (Godot): `res://libsm64_godot_demo/main.tscn`.
+Main scene of the Godot project: `res://libsm64_godot_demo/main.tscn`.
 
 ---
 
-## 3. Começando (Godot)
+## 3. Getting started (Godot)
 
-1. Abra a Godot **4.5.2** e importe a pasta do projeto.
-2. Ative o plugin `LibSM64 Godot` em **Projeto → Configurações → Plugins** (se
-   aparecer erro de extensão, recarregue o projeto).
-3. Coloque a ROM como `baserom.us.z64` na raiz do projeto.
-4. Rode a cena demo (`libsm64_godot_demo/main.tscn`) ou uma das cenas de treino:
+1. Open Godot **4.5.2** and import this folder.
+2. Enable the `LibSM64 Godot` plugin in **Project > Project Settings > Plugins**
+   (if an extension error shows up, reload the project).
+3. Put the ROM in this folder as `baserom.us.z64`.
+4. Run the demo scene (`libsm64_godot_demo/main.tscn`) or one of the training
+   scenes:
    - `rl_parkour/main.tscn`
    - `rl_chase/chase_main.tscn`
    - `rl_brawl/brawl_main.tscn`
 
-Sem a ROM, as cenas exibem erro (`ROM not found`) e não inicializam o mundo.
+Without the ROM the scenes report `ROM not found` and do not create the world.
 
 ---
 
-## 4. O addon libsm64_godot (resumo)
+## 4. The libsm64_godot addon
 
-Documentação completa do addon no original e em [`docs/manual.md`](docs/manual.md).
-Resumo dos blocos usados pelos ambientes de RL:
+The full addon documentation is in the original project and in
+[`docs/manual.md`](docs/manual.md). These are the pieces the RL environments use:
 
-- **`LibSM64Global`** — carrega a ROM (`load_rom_file()` com checagem SHA-256),
-  inicializa/encerra o mundo (`init()` / `terminate()`).
-- **`LibSM64Mario`** (`extends Node3D`) — o Mario; múltiplas instâncias por cena.
-  Os agentes de RL estendem essa classe via `RLMario` (ver §10).
-- **`LibSM64StaticSurfacesHandler`** — carrega os meshes do grupo
-  `libsm64_static_surfaces` como colisão estática (`load_static_surfaces()`).
-- **`LibSM64SurfaceObjectsHandler`** — objetos móveis de colisão.
-- **`LibSM64AudioStreamPlayer`** — áudio gerado pela engine do SM64.
-- A física do Mario roda a **30 ticks/s** (`LibSM64.tick_delta_time`); use meshes
-  **simples e low-poly** para colisão.
+- **`LibSM64Global`**: loads the ROM (`load_rom_file()` with a SHA-256 check) and
+  creates and destroys the world (`init()` / `terminate()`).
+- **`LibSM64Mario`** (`extends Node3D`): Mario; a scene can have several. The RL
+  agents extend it through `RLMario` (see section 10).
+- **`LibSM64StaticSurfacesHandler`**: loads the meshes of the
+  `libsm64_static_surfaces` group as static collision (`load_static_surfaces()`).
+- **`LibSM64SurfaceObjectsHandler`**: moving collision objects.
+- **`LibSM64AudioStreamPlayer`**: the audio generated by libsm64.
+- Mario's physics runs at **30 ticks/s** (`LibSM64.tick_delta_time`); use
+  **simple, low-poly** meshes for collision.
 
 ---
 
-## 5. Ambientes de RL
+## 5. RL environments
 
-Todos os ambientes seguem o protocolo do addon **Godot RL Agents**
-(`addons/godot_rl_agents`): cada agente estende `AIController3D` e implementa
-`get_obs()`, `get_reward()`, `get_action_space()`, `set_action()` e `reset()`.
-Quando um episódio acaba, o agente (parkour) ou o ambiente (chase e brawl) soma
-a recompensa final, marca `done` e reposiciona os Marios na hora; o nó `sync`
-(porta padrão **11008**) lê `reward` e `done` no passo seguinte.
+All environments follow the protocol of the **Godot RL Agents** addon
+(`addons/godot_rl_agents`): each agent extends `AIController3D` and implements
+`get_obs()`, `get_reward()`, `get_action_space()`, `set_action()` and `reset()`.
+When an episode ends, the agent (parkour) or the environment (chase and brawl)
+adds the final reward, sets `done` and respawns the Marios at once; the `sync`
+node (default port **11008**) reads `reward` and `done` on the next step.
 
-As cenas `main` instanciam **`num_envs` (padrão 4)** cópias do ambiente lado a
-lado. Para acelerar a física, passe `--speedup=N` na linha de comando da Godot
-(o `sync` sobrescreve o `time_scale` da cena). Limites de tempo são contados em
-**frames de física** (60 por segundo de jogo); com `action_repeat=8`, cada passo
-do agente vale 8 frames.
+The `main` scenes create **`num_envs` (default 4)** copies of the environment side
+by side. To speed up the physics, pass `--speedup=N` on the Godot command line
+(`sync` overrides the `time_scale` of the scene). Time limits are counted in
+**physics frames** (60 per second of game time); with `action_repeat=8` each agent
+step lasts 8 frames.
 
-As observações ficam em **[−1, 1]**: posições relativas ÷ 30 m e velocidades
-÷ 30 m/s (com corte), ângulo de face ÷ π, id da ação do SM64 ÷ 511, um bit
-"no ar" e um sensor de raios (8×4, alcance 10 m, cone de 60°×60°) que acompanha
-a posição e a direção do Mario.
+Observations are in **[-1, 1]**: relative positions ÷ 30 m and velocities ÷ 30 m/s
+(clamped), facing angle ÷ π, SM64 action id ÷ 511, an "in the air" bit and a ray
+sensor (8×4 rays, 10 m range, 60°×60° cone) that follows Mario's position and
+heading.
 
-> **Modelos treinados antes de 08/12/2026 não servem mais:** a escala e o
-> significado das observações mudaram.
+> **Models trained before 2026-12-08 no longer work:** the scale and meaning of the
+> observations changed.
 
-Espaço de ação (igual nos três ambientes — 5 canais contínuos):
+The action space is the same in the three environments (5 continuous channels):
 
-| Canal | Efeito |
+| Channel | Effect |
 |---|---|
-| `stick_x`, `stick_y` | analógico do Mario (−1…1) |
-| `button_a` | pulo (> 0 = pressionado) |
-| `button_b` | soco/ataque (> 0 = pressionado) |
-| `button_z` | agachar/ground-pound (> 0 = pressionado) |
+| `stick_x`, `stick_y` | Mario's analog stick (-1 to 1) |
+| `button_a` | jump (> 0 = pressed) |
+| `button_b` | punch / attack (> 0 = pressed) |
+| `button_z` | crouch / ground pound (> 0 = pressed) |
 
-Implementação em `rl_parkour/mario_agent.gd` (`set_action()` → `RLMario.rl_*`).
+Implemented in `rl_parkour/mario_agent.gd` (`set_action()` sets `RLMario.rl_*`).
 
-### 5.1 `rl_parkour` — correr até o alvo
+### 5.1 `rl_parkour`: run to the goal
 
-- **Cena:** `rl_parkour/main.tscn` (ambiente `parkour_env.tscn`).
-- **Agente:** `MarioAgent` (`mario_agent.gd`) + `RLMario` (`rl_mario.gd`).
-- **Observação (41 valores):** posição relativa do alvo (3) + velocidade (3) +
-  face (1) + id da ação (1) + no ar (1) + raios (32).
-- **Recompensa:** `-0.01 × distância` por passo; **+10** ao chegar (< 2 m);
-  **−10** ao cair (`y < −10`). No passo em que o episódio acaba entra só a
-  recompensa final.
-- **Fim de episódio:** chegou, caiu ou 1000 frames (~17 s).
+- **Scene:** `rl_parkour/main.tscn` (environment `parkour_env.tscn`).
+- **Agent:** `MarioAgent` (`mario_agent.gd`) with `RLMario` (`rl_mario.gd`).
+- **Observation (41 values):** relative goal position (3), velocity (3), facing
+  (1), action id (1), in the air (1), rays (32).
+- **Reward:** `-0.01 × distance` per step; **+10** on arrival (< 2 m); **-10** for
+  falling (`y < -10`). The step that ends the episode gets only the final reward.
+- **Episode end:** arrival, fall or 1000 frames (about 17 s).
 
-### 5.2 `rl_chase` — perseguição
+### 5.2 `rl_chase`: chase
 
-- **Cena:** `rl_chase/chase_main.tscn` (ambiente `chase_env.tscn`).
-- **Agente:** `ChaseAgent` (`chase_agent.gd`, estende `MarioAgent`), com
-  `is_chaser` (papel) e referência ao `enemy`.
-- **Observação (42 valores):** posição relativa do inimigo (3) + os mesmos 6
-  valores de estado do parkour + **flag de papel** (1 = perseguidor,
-  0 = fugitivo) + raios (32).
-- **Recompensa:** perseguidor `-0.01 × distância` e **+10** ao pegar (< 2 m
-  apertando B/Z); fugitivo `+0.01 × distância` e **−10** ao ser pego; **−10**
-  para quem cair.
-- **Fim de episódio:** captura, queda de um dos dois ou 900 frames (15 s),
-  sempre para os dois agentes ao mesmo tempo.
+- **Scene:** `rl_chase/chase_main.tscn` (environment `chase_env.tscn`).
+- **Agent:** `ChaseAgent` (`chase_agent.gd`, extends `MarioAgent`), with
+  `is_chaser` (its role) and a reference to the `enemy`.
+- **Observation (42 values):** relative enemy position (3), the same 6 state values
+  as parkour, a **role flag** (1 = chaser, 0 = runner), rays (32).
+- **Reward:** chaser `-0.01 × distance` and **+10** for a catch (< 2 m while
+  pressing B or Z); runner `+0.01 × distance` and **-10** when caught; **-10** for
+  whoever falls.
+- **Episode end:** catch, either agent falling or 900 frames (15 s), always for
+  both agents at the same time.
 
-### 5.3 `rl_brawl` — batalha em times (multi-agente)
+### 5.3 `rl_brawl`: team battle (multi-agent)
 
-- **Cenas:** `rl_brawl/brawl_main.tscn` (ambiente `brawl_env.tscn`).
-- **Times:** configuráveis no editor via array de `TeamConfig`
-  (`team_name`, `team_color`, `team_texture`, `team_size`) — ver
+- **Scene:** `rl_brawl/brawl_main.tscn` (environment `brawl_env.tscn`).
+- **Teams:** configured in the editor through an array of `TeamConfig`
+  (`team_name`, `team_color`, `team_texture`, `team_size`, `onnx_model_path`), see
   [`rl_brawl/README.md`](rl_brawl/README.md).
-- **Agente:** `BrawlAgent` (estende `MarioAgent`); Mario com
-  `apply_team_appearance()` (overlay da cor do time).
-- **Observação local (64 valores):** velocidade (3) + face (1) + id da ação (1)
-  + no ar (1) + vida/8 (1) + time (1) + até 4 inimigos (posição relativa +
-  vida, 16) + até 2 aliados (8) + raios (32). Slots vazios = zero.
-- **Estado global (9 por agente, p/ o crítico centralizado):** posição relativa
-  ao centro da arena (3) + velocidade (3) + vida/8 + vivo + time. Agentes
-  mortos zeram tudo menos o time.
-- **Recompensa:** `+1 × dano causado`, `+5 × abates`, `−1 × dano sofrido`,
-  `−5 × mortes` (pesos ajustáveis: `damage_reward`, `kill_reward`,
-  `damage_taken_penalty`, `death_penalty`, `survival_reward`). Cair da arena
-  conta como morte.
-- **Combate** (`brawl_env.gd`): ataque com B/Z dentro de `attack_range` e após
-  `attack_cooldown`; `damage_wedges` (1 por padrão) por golpe. A partida vai até
-  `max_episode_steps` (frames) ou restar ≤ 1 time vivo, e o `done` vale para
-  todos os agentes da arena ao mesmo tempo (quem morreu espera o fim). Defaults
-  no script: 2.0 m / 0.5 s / 900 frames, mas a cena de treino `brawl_main.tscn`
-  define **1.0 m / 1.0 s / 1000 frames, com 2 times de 3 Marios**.
-- **Políticas:** uma por time (`team_0`, `team_1`, …) — ver §7 e
+- **Agent:** `BrawlAgent` (extends `MarioAgent`); its Mario uses
+  `apply_team_appearance()` (team color overlay).
+- **Local observation (64 values):** velocity (3), facing (1), action id (1), in
+  the air (1), health/8 (1), team (1), up to 4 enemies (relative position and
+  health, 16), up to 2 allies (8), rays (32). Empty slots are zero.
+- **Global state (9 per agent, for the centralized critic):** position relative to
+  the arena center (3), velocity (3), health/8, alive, team. Dead agents zero
+  everything but the team.
+- **Reward:** `+1 × damage dealt`, `+5 × kills`, `-1 × damage taken`,
+  `-5 × deaths` (adjustable weights: `damage_reward`, `kill_reward`,
+  `damage_taken_penalty`, `death_penalty`, `survival_reward`). Falling off the
+  arena counts as a death.
+- **Combat** (`brawl_env.gd`): attack with B or Z within `attack_range` after
+  `attack_cooldown`; each hit does `damage_wedges` (1 by default). A match lasts
+  until `max_episode_steps` (frames) or until at most one team is alive, and `done`
+  applies to every agent of the arena at once (dead agents wait for the end). The
+  script defaults are 2.0 m / 0.5 s / 900 frames, but the training scene
+  `brawl_main.tscn` sets **1.0 m / 1.0 s / 1000 frames, with 2 teams of 3 Marios**.
+- **Policies:** one per team (`team_0`, `team_1`, …), see section 7 and
   [`rl_brawl/README.rllib.md`](rl_brawl/README.rllib.md).
 
 ---
 
-## 6. Treinamento com Stable-Baselines3 (single-agent)
+## 6. Training with Stable-Baselines3
 
-Um único script compartilhado atende os três ambientes:
+One shared script serves the three environments:
 
 ```
-rl_common/train_sb3.py            # implementação
-rl_parkour/train.py               # wrappers finos (compatibilidade)
+rl_common/train_sb3.py            # implementation
+rl_parkour/train.py               # thin wrappers
 rl_chase/train.py
-rl_brawl/train.py                 # (single-agent; p/ multi-agente ver §7)
+rl_brawl/train.py                 # one shared policy; for team policies see section 7
 ```
 
-Uso (também vale `python -m rl_common.train_sb3 ...`):
+Usage (`python -m rl_common.train_sb3 ...` works too):
 
 ```bash
-# Treino no editor (Godot aberto na cena de treino)
+# Train in the editor (start the script, then press Play on the training scene)
 python rl_parkour/train.py --timesteps 1000000 --experiment_dir logs/parkour --experiment_name run1
 
-# Treino com binário exportado, 4 envs em paralelo, física 8x
+# Train with an exported binary, 4 parallel envs, 8x physics
 python rl_parkour/train.py --env_path export/linux64/libsm64-godot-demo.x86_64 \
   --n_parallel 4 --speedup 8 --timesteps 1000000 \
   --experiment_dir logs/parkour --experiment_name run1 \
   --save_model_path models/parkour_run1 --onnx_export_path models/parkour_run1.onnx
 ```
 
-Principais flags: `--env_path` (binário; omita p/ treinar no editor), `--viz`
-(mostra a simulação), `--n_parallel`, `--speedup`, `--seed`,
-`--resume_model_path` (continuar/inferir), `--save_model_path`,
+A binary runs the main scene of the project, so set the training scene as the main
+scene before exporting it.
+
+Main flags: `--env_path` (binary; leave it out to train in the editor), `--viz`
+(show the simulation), `--n_parallel`, `--speedup`, `--seed`,
+`--resume_model_path` (continue or run inference), `--save_model_path`,
 `--save_checkpoint_frequency`, `--onnx_export_path`, `--inference`,
 `--linear_lr_schedule`, `--timesteps`.
 
-Hiperparâmetros padrão (PPO, `MultiInputPolicy`): `lr=0.0003`, `n_steps=32`,
-`ent_coef=0.0001`, logs TensorBoard no `--experiment_dir`:
+Default hyperparameters (PPO, `MultiInputPolicy`): `lr=0.0003`, `n_steps=32`,
+`ent_coef=0.0001`. TensorBoard logs go to `--experiment_dir`:
 
 ```bash
 tensorboard --logdir logs
 ```
 
-> **SB3 × Ray:** se o pacote `ray` estiver instalado no mesmo venv, o script
-> avisa que SB3 e `ray[rllib]` são incompatíveis entre si (são stacks
-> alternativas: §6 **ou** §7).
+> **SB3 and Ray:** SB3 and `ray[rllib]` are alternative stacks (section 6 **or**
+> section 7). The script warns if `ray` is installed in the same virtualenv.
 
 ---
 
-## 7. Treinamento multi-agente com RLlib / MAPPO (brawl)
+## 7. Multi-agent training with RLlib / MAPPO (brawl)
 
-Arquivos: `rl_brawl/train_rllib_mappo.py`, `rl_brawl/rllib_config.yaml`,
-`rl_brawl/rllib_models.py` (detalhes em
+Files: `rl_brawl/train_rllib_mappo.py`, `rl_brawl/rllib_config.yaml`,
+`rl_brawl/rllib_models.py` (details in
 [`rl_brawl/README.rllib.md`](rl_brawl/README.rllib.md)).
 
-Use um venv próprio com `requirements.rllib.txt`.
+Use a separate virtualenv with `requirements.rllib.txt`.
 
 ```bash
-# 1. Abra a Godot e dê PLAY na cena rl_brawl/brawl_main.tscn
-# 2. No terminal:
+# 1. Start the trainer
 python rl_brawl/train_rllib_mappo.py --config_file rl_brawl/rllib_config.yaml --experiment_dir logs/rllib
+# 2. Open Godot and press Play on rl_brawl/brawl_main.tscn
 ```
 
-Como funciona:
+How it works:
 
-- Cada time vira uma política RLlib (`team_0`, `team_1`, …); o mapeamento
-  agente→política segue a ordem de spawn (`_spawn_teams()`), replicada por
-  ambiente — os argumentos `--num_teams`, `--team_size` e `--num_envs`
-  **precisam coincidir com a cena** (defaults 2/3/4, iguais aos da
-  `brawl_main.tscn`).
-- O algoritmo é **MAPPO**: o ator usa a observação local e um **crítico
-  centralizado** (`CentralCriticModel`) consome o estado global do ambiente.
-- Config padrão (`rllib_config.yaml`): PPO/Torch, rede `[256, 256]` ReLU,
+- Each team is one RLlib policy (`team_0`, `team_1`, …). The agent to policy
+  mapping follows the spawn order (`_spawn_teams()`), repeated per environment, so
+  `--num_teams`, `--team_size` and `--num_envs` **must match the scene** (the
+  defaults 2/3/4 match `brawl_main.tscn`).
+- The algorithm is **MAPPO**: the actor sees the local observation and a
+  **centralized critic** (`CentralCriticModel`) reads the global state.
+- Default config (`rllib_config.yaml`): PPO with Torch, `[256, 256]` ReLU network,
   `lr=0.0003`, `train_batch_size=4000`, `sgd_minibatch_size=128`,
-  `num_sgd_iter=10`, `clip_param=0.2`, filtro `MeanStdFilter`, 1M timesteps.
-- Com `num_env_runners=0`, o worker local conecta na porta **11008** (Godot
-  aberto no editor). Ao final, as políticas são exportadas em **ONNX** para a
-  pasta do experimento (com as limitações descritas em §8); as métricas ficam lá
-  também (`result.json`, `progress.csv` e eventos do TensorBoard).
-- Para o RLlib a instância inteira da Godot é um único episódio: os agentes de
-  uma arena que terminou antes ficam parados até as outras terminarem.
-- Os temporários do Ray vão para a pasta padrão dele (`--ray_temp_dir` muda).
+  `num_sgd_iter=10`, `clip_param=0.2`, `MeanStdFilter`, 1M timesteps.
+- With `num_env_runners=0` the local worker connects on port **11008** (Godot
+  running from the editor). At the end the policies of the best checkpoint are
+  exported to ONNX (section 8). Metrics are written to the experiment directory
+  (`result.json`, `progress.csv`, TensorBoard events).
+- For RLlib a whole Godot instance is a single episode: the agents of an arena that
+  finished early stay idle until the other arenas finish.
+- Ray keeps its temporary files in its default location (`--ray_temp_dir` changes
+  it).
 
 ---
 
-## 8. Inferência (usar um modelo treinado)
+## 8. Inference (using a trained model)
 
-- **SB3:** `python rl_parkour/train.py --resume_model_path <modelo.zip> --inference --timesteps <n>`
-  (exige a cena/binário rodando da mesma forma que no treino).
-- **ONNX na Godot:** exporte com `--onnx_export_path` (SB3). O addon traz o wrapper
-  (`addons/godot_rl_agents/onnx/`), mas ele é em **C#**: exige a Godot **.NET**,
-  uma solução C# no projeto (o repositório não tem `.csproj`) e o pacote NuGet
-  `Microsoft.ML.OnnxRuntime`. Depois, no nó do agente (parkour e chase), mude
-  **Control Mode** para *ONNX Inference* e preencha **Onnx Model Path**. Esse
-  caminho ainda não foi verificado neste repositório.
-- **ONNX do RLlib (brawl):** é o do exportador do próprio RLlib e **não está
-  pronto para uso**: recebe `obs` + `state` concatenados (118 valores), devolve
-  médias e log-desvios (10), só roda com lote de 32 e não inclui o
-  `MeanStdFilter` aplicado no treino.
+- **SB3, from Python:**
+  `python rl_parkour/train.py --resume_model_path <model.zip> --inference --timesteps <n>`
+  (the scene or binary has to run the same way as in training).
+- **ONNX files:**
+  - SB3: `--onnx_export_path` when training.
+  - RLlib (brawl): `<trial folder>/onnx_export/team_N.onnx`, written after
+    training. For an existing checkpoint:
+    `python rl_brawl/train_rllib_mappo.py --export_checkpoint <checkpoint dir>`.
+    The file takes `obs`, `state` and `state_ins` with a batch of 1, returns the 5
+    action means and includes the observation filter.
+  - MAPPO models trained before 2026-12-08 used `free_log_std`, which made
+    `button_b` and `button_z` ignore the observations: train them again.
+- **ONNX inside Godot:** the addon ships a wrapper
+  (`addons/godot_rl_agents/onnx/`), but it is written in **C#**: it needs Godot
+  **.NET**, a C# solution in the project (the repository has no `.csproj`) and the
+  `Microsoft.ML.OnnxRuntime` NuGet package. Then:
+  - parkour and chase: on the agent node, set **Control Mode** to *ONNX Inference*
+    and fill in **Onnx Model Path**;
+  - brawl: fill in **Onnx Model Path** on each `TeamConfig` of the environment.
+
+  Running the models inside Godot has not been tested in this repository.
 
 ---
 
-## 9. Export, Docker e CI
+## 9. Export and CI
 
-Presets (`export_presets.cfg`): **Windows Desktop** (`export/win64/*.exe`),
-**Linux/X11** (`export/linux64/*.x86_64`), **macOS** (`export/macos/*.zip`) e
-**Web**. O treino com binário usa o export Linux.
+Presets (`export_presets.cfg`): **Windows Desktop** (`export/win64/`),
+**Linux/X11** (`export/linux64/`), **macOS** (`export/macos/`) and three **Web**
+variants.
 
-```bash
-# Export headless via Docker (imagem Godot 4.5.2)
-docker build -t mario64-rl-godot .
-docker run -it mario64-rl-godot
-```
+The **CI** (`.github/`, at the repository root) compiles the GDExtension for
+Windows, Linux, macOS and Web, exports the demo and uploads the artifacts. A tag
+push also creates a GitHub release.
 
-O **CI** (`.github/`, na raiz do repositório) compila a GDExtension
-(Windows/Linux/macOS/Web), exporta a demo e publica os artefatos.
+`extension/godot-cpp` and `extension/libsm64` are submodules, at the same commits
+that version 2.7.2 of the original project uses. To compile by hand:
 
-`extension/godot-cpp` e `extension/libsm64` são submódulos, nos mesmos commits
-que a versão 2.7.2 do projeto original usa. Para compilar manualmente:
-
-1. Baixe os submódulos:
+1. Fetch the submodules:
 
    ```bash
    git submodule update --init
    ```
 
-2. Compile a [libsm64](https://github.com/libsm64/libsm64) e copie (sem mover)
-   a biblioteca de `extension/libsm64/dist/` para
+2. Build [libsm64](https://github.com/libsm64/libsm64) and copy (do not move) the
+   library from `extension/libsm64/dist/` to
    `addons/libsm64_godot/extension/bin`.
-3. Na pasta `extension`, rode `scons target=template_debug use_mingw=yes`
-   (debug) ou `scons target=template_release use_mingw=yes` (release).
+3. In the `extension` folder, run `scons target=template_debug` (debug) or
+   `scons target=template_release` (release). On Windows with MinGW add
+   `use_mingw=yes`.
 
 ---
 
-## 10. Notas técnicas de arquitetura
+## 10. Architecture notes
 
-- **Reset do Mario:** `RLMario.respawn()` destrói e recria o Mario, porque
-  teleportar manteria a ação, a vida e a velocidade do episódio anterior.
-  Exceção: um Mario que ainda não deu nenhum tick é só teleportado, porque
-  apagá-lo derruba a libsm64.
-- **Entradas:** `RLMario` sobrescreve `_make_mario_inputs()` para ler
-  `rl_stick` e `rl_button_*` em vez do teclado.
-- **Sem interpolação:** `RLMario` desliga `interpolate` e copia o estado a cada
-  frame de física, para observações e fim de episódio lerem a simulação e não
-  o render.
-- **Superfícies:** as cenas `main` posicionam todas as arenas e só então chamam
-  `load_static_surfaces()`, uma única vez (cada chamada substitui a anterior).
-- **Colisão dos raios e piso de queda:** `rl_common/rl_arena.gd` cria um corpo
-  de colisão para cada malha (o `RayCast3D` não enxerga malhas) e um piso
-  invisível em `y = −15`. Sem ele a libsm64 trata o vazio como parede e o Mario
-  não consegue cair.
-- **Brawl:** os agentes são criados em código, então o `sync` só é criado depois
-  que eles existem.
+- **Mario reset:** `RLMario.respawn()` destroys and recreates Mario, because
+  teleporting him would keep the action, health and velocity of the previous
+  episode. Exception: a Mario that has not ticked yet is only teleported, because
+  deleting it crashes libsm64.
+- **Inputs:** `RLMario` overrides `_make_mario_inputs()` to read `rl_stick` and
+  `rl_button_*` instead of the keyboard.
+- **No interpolation:** `RLMario` turns `interpolate` off and copies the state
+  every physics frame, so observations and episode ends read the simulation and
+  not the rendering.
+- **Surfaces:** the `main` scenes place every arena first and then call
+  `load_static_surfaces()` once (each call replaces the previous one).
+- **Ray collision and fall floor:** `rl_common/rl_arena.gd` creates a collision
+  body for every mesh (`RayCast3D` does not see meshes) and an invisible floor at
+  `y = -15`. Without it libsm64 treats the void as a wall and Mario cannot fall.
+- **Brawl:** the agents are created in code, so `sync` is only created after they
+  exist.
 
 ---
 
-## 11. Solução de problemas
+## 11. Troubleshooting
 
-| Sintoma | O que fazer |
+| Symptom | What to do |
 |---|---|
-| `ROM not found` | coloque `baserom.us.z64` na raiz do projeto |
-| Classes `LibSM64...` não declaradas | a extensão não está em `addons/libsm64_godot/extension/bin` (§9) |
-| `Couldn't connect to Python server` | suba o script de treino e dê PLAY de novo |
-| Porta 11008 ocupada | encerre o treino anterior |
-| `pyarrow requires NumPy 2.0 or newer` | instale pelo `requirements.rllib.txt`, que fixa o `pyarrow` |
-| `FileNotFoundError` com caminho enorme no Ray (Windows) | não use `--ray_temp_dir` dentro do projeto; o limite é de 260 caracteres |
+| `ROM not found` | put `baserom.us.z64` in this folder |
+| `LibSM64...` classes not declared | the extension is not in `addons/libsm64_godot/extension/bin` (section 9) |
+| `Couldn't connect to Python server` | start the training script and press Play again |
+| Port 11008 already in use | stop the previous training run |
+| `pyarrow requires NumPy 2.0 or newer` | install from `requirements.rllib.txt`, which pins `pyarrow` |
+| `FileNotFoundError` with a very long path in Ray (Windows) | do not point `--ray_temp_dir` inside the project; the limit is 260 characters |
 
 ---
 
-## Créditos
+## Credits
 
 - **[libsm64-godot](https://github.com/Brawmario/libsm64-godot)** (Brawmario):
-  addon, GDExtension, cenas demo e manual. Licença MIT,
-  © 2022 Renato Rotenberg (ver [`LICENSE`](LICENSE)).
-- **[libsm64](https://github.com/libsm64/libsm64)**: a engine do Mario como
-  biblioteca.
+  addon, GDExtension, demo scenes and manual. MIT license, © 2022 Renato
+  Rotenberg (see [`LICENSE`](LICENSE)).
+- **[libsm64](https://github.com/libsm64/libsm64)**: Mario's code as a library.
 - **[Godot RL Agents](https://github.com/edbeeching/godot_rl_agents)** (Edward
-  Beeching): `addons/godot_rl_agents` e o pacote `godot-rl`.
-- **Super Mario 64** é propriedade da Nintendo. Este repositório não distribui
-  a ROM.
+  Beeching): `addons/godot_rl_agents` and the `godot-rl` package.
+- **Super Mario 64** is property of Nintendo. This project is not affiliated with
+  Nintendo and does not distribute the ROM.

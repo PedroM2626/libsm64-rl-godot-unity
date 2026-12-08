@@ -13,7 +13,7 @@ What is genuinely CleanRL here:
 UNITY-SWAP lines (compatibility only, no algorithmic change):
 - env: UnityVectorEnv (3 behavior slots as num_envs=3) instead of SyncVectorEnv.
 - hyperparams: values from benchmarks/ppo_common.yaml
-  (lr 3e-4, ent 0.01, num_minibatches 8, update_epochs 3, anneal_lr False,
+  (lr 3e-4, ent 0.01, num_minibatches 24, update_epochs 3, anneal_lr False,
   num_steps 2048, gamma/lambda/clip/vf/maxgrad native names).
 - TB writer path -> out_dir; model save -> ppo_cleanrl_seed{S}.pt.
 - ADDITIVE: CsvLogger rows (for cross-framework compare) + MLflow params.
@@ -291,15 +291,14 @@ def run_mock(common, seed, mock_steps, out_dir):
 
 def run_unity(common, seed, out_dir, env_path=None, time_scale=None, total_transitions=None,
               no_graphics=True, worker_id=0, base_port=5015):
-    """REAL CleanRL PPO against Unity (3 behavior slots as num_envs=3)."""
+    """REAL CleanRL PPO against Unity (the three Marios as num_envs=3)."""
     from benchmarks.unity_vec_env import UnityVectorEnv
 
     c = common["common"]
     total_transitions = int(total_transitions or c["total_transitions"])
     time_scale = common["env"]["time_scale"] if time_scale is None else time_scale
     args = _fill_args(common, seed, total_transitions)
-    behaviors = ["MarioParkourPPO", "MarioParkourSAC", "MarioParkourDQN"]
-    envs = UnityVectorEnv(env_path, behaviors, time_scale=time_scale,
+    envs = UnityVectorEnv(env_path, time_scale=time_scale,
                           worker_id=worker_id, base_port=base_port,
                           no_graphics=no_graphics, seed=seed)
     _run_loop(args, envs, f"unity_cleanrl_{seed}", out_dir, seed)

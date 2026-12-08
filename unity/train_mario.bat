@@ -1,12 +1,8 @@
 @echo off
-REM Script to train Mario on Windows
-
-cd /d "c:\Users\pedro\Downloads\libsm64-unity-dev-master"
-
-REM Set environment variable to work around protobuf issue
-set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
-
-REM Run training
-"C:\Users\pedro\AppData\Roaming\Python\Python314\Scripts\mlagents-learn.exe" Assets/ParkourRL/Config/mario_parkour.yaml --run-id=mario_parkour_v1 --force
-
+REM Trains the ParkourTraining scene with PPO.
+REM Extra arguments go to mlagents-learn, e.g. --resume or --force.
+cd /d "%~dp0"
+set "PYTHON=%~dp0venv_mlagents\Scripts\python.exe"
+if not exist "%PYTHON%" set "PYTHON=python"
+"%PYTHON%" -m mlagents.trainers.learn Assets/ParkourRL/Config/mario_parkour.yaml --run-id=mario_parkour_v1 %*
 pause

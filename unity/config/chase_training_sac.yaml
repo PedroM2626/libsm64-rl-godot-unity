@@ -23,9 +23,6 @@ default_settings:
   threaded: true
 
 behaviors:
-  My Behavior:
-    trainer_type: sac
-
   ChasePursuer:
     trainer_type: sac
 

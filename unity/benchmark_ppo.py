@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from benchmarks.unity_shared import load_common_config
 
-DEFAULT_CONFIG = os.path.join("benchmarks", "ppo_common.yaml")
+DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "benchmarks", "ppo_common.yaml")
 FRAMEWORKS = ("sb3", "cleanrl", "rllib", "mlagents")
 DEFAULT_PORTS = {"sb3": 5005, "cleanrl": 5015, "rllib": 5025, "mlagents": 5035}
 

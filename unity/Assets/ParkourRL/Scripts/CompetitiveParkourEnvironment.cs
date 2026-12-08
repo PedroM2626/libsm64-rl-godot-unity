@@ -19,13 +19,13 @@ namespace ParkourRL
     /// </summary>
     public class CompetitiveParkourEnvironment : MonoBehaviour
     {
-        [Header("Mario Material (Opcional)")]
+        [Header("Mario Material (optional)")]
         [Tooltip("Optional base material. If not assigned, uses marioPrefab as fallback.")]
         [SerializeField] private Material baseMarioMaterial;
         [Tooltip("Optional prefab to obtain fallback material.")]
         [SerializeField] private GameObject marioPrefab;
 
-        [Header("Cores dos Modelos (Inspector)")]
+        [Header("Model colors")]
         [Tooltip("PPO Mario color (Team 0).")]
         [SerializeField] private Color ppoColor = new Color(1f, 0.2f, 0.2f, 1f);
         [Tooltip("SAC Mario color (Team 1).")]
@@ -37,14 +37,12 @@ namespace ParkourRL
         [SerializeField] private Transform[] spawnPoints;
         [SerializeField] private Transform goal;
 
-        [Header("Competition")]
-        [SerializeField] private int marioCount = 3;
+        private const int MarioCount = 3; // one Mario per algorithm: PPO, SAC and DQN
 
         private string[] behaviorNames = new string[] { "MarioParkourPPO", "MarioParkourSAC", "MarioParkourDQN" };
         private Color[] teamColors;
 
         private List<MarioCompetitiveAgent> agents = new List<MarioCompetitiveAgent>();
-        private int finishOrder = 0;
         
         // Scoreboard
         private Dictionary<string, int> scores = new Dictionary<string, int>();
@@ -63,13 +61,8 @@ namespace ParkourRL
 
         void Start()
         {
-            // Garantir MeshColliders
             EnsureAllMeshColliders();
-
-            // Recarregar terreno SM64
             SM64Context.RefreshStaticTerrain();
-
-            // Spawnar todos os Marios
             Invoke(nameof(SpawnAllMarios), 0.5f);
         }
 
@@ -118,7 +111,7 @@ namespace ParkourRL
                 string sacHex = ColorUtility.ToHtmlStringRGB(sacColor);
                 string dqnHex = ColorUtility.ToHtmlStringRGB(dqnColor);
 
-                scoreText.text = $"<b>Wins by Model:</b>\n" +
+                scoreText.text = $"<b>Goals by model:</b>\n" +
                                  $"<color=#{ppoHex}>PPO: {scores["PPO"]}</color>\n" +
                                  $"<color=#{sacHex}>SAC: {scores["SAC"]}</color>\n" +
                                  $"<color=#{dqnHex}>DQN: {scores["DQN"]}</color>\n\n" +
@@ -189,18 +182,16 @@ namespace ParkourRL
 
         private void SpawnAllMarios()
         {
-
             Material matBase = ResolveBaseMaterial();
-            marioCount = 3;
 
             // Create runtime materials with colors configurable in the Inspector
             ppoRuntimeMaterial = CreateRuntimeMaterial(matBase, ppoColor, "PPO");
             sacRuntimeMaterial = CreateRuntimeMaterial(matBase, sacColor, "SAC");
             dqnRuntimeMaterial = CreateRuntimeMaterial(matBase, dqnColor, "DQN");
 
-            Debug.Log($"[CompetitiveEnv] Starting spawn of {marioCount} Marios.");
+            Debug.Log($"[CompetitiveEnv] Starting spawn of {MarioCount} Marios.");
 
-            for (int i = 0; i < marioCount; i++)
+            for (int i = 0; i < MarioCount; i++)
             {
                 Vector3 spawnPos = GetSpawnPositionForIndex(i);
                 Material runtimeMat = (i == 0) ? ppoRuntimeMaterial : (i == 1) ? sacRuntimeMaterial : dqnRuntimeMaterial;
@@ -262,7 +253,7 @@ namespace ParkourRL
             // 5. SM64Mario
             SM64Mario sm64Mario = marioObj.AddComponent<SM64Mario>();
             
-            // 5. Apply custom runtime material
+            // 6. Apply custom runtime material
             if (runtimeMat != null)
             {
                 sm64Mario.useCustomTexture = true;
@@ -281,49 +272,18 @@ namespace ParkourRL
             agent.SetCompetitiveEnv(this);
             agents.Add(agent);
             
-            // Ativa o objeto apenas após todos os componentes estarem configurados
+            // Activate only after every component is configured
             marioObj.SetActive(true);
         }
 
-        public int RegisterFinish(MarioCompetitiveAgent agent)
+        /// <summary>Counts a goal reached by one of the Marios on the scoreboard.</summary>
+        public void RegisterFinish(MarioCompetitiveAgent agent)
         {
-            finishOrder++;
-            int position = finishOrder;
-            
-            if (position == 1)
-            {
-                if (agent.teamId == 0) scores["PPO"]++;
-                else if (agent.teamId == 1) scores["SAC"]++;
-                else if (agent.teamId == 2) scores["DQN"]++;
-                
-                UpdateScoreboardUI();
-            }
+            if (agent.teamId == 0) scores["PPO"]++;
+            else if (agent.teamId == 1) scores["SAC"]++;
+            else if (agent.teamId == 2) scores["DQN"]++;
 
-            foreach (var a in agents)
-            {
-                if (a != agent && !a.HasFinished)
-                {
-                    a.OnRivalFinished(agent);
-                }
-            }
-
-            bool allDone = true;
-            foreach (var a in agents)
-            {
-                if (!a.HasFinished && a.gameObject.activeInHierarchy)
-                {
-                    allDone = false;
-                    break;
-                }
-            }
-
-            if (allDone)
-            {
-                finishOrder = 0;
-                Debug.Log("[CompetitiveEnv] All Marios finished! Resetting order.");
-            }
-
-            return position;
+            UpdateScoreboardUI();
         }
 
         public void RespawnAgent(MarioCompetitiveAgent agent)

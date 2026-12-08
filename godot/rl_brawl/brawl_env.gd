@@ -154,6 +154,9 @@ func _spawn_teams() -> void:
 			agent.mario = mario
 			agent.team_id = team_idx
 			agent.policy_name = "team_%d" % team_idx
+			if not team_cfg.onnx_model_path.is_empty():
+				agent.control_mode = agent.ControlModes.ONNX_INFERENCE
+				agent.onnx_model_path = team_cfg.onnx_model_path
 			agent.brawl_env = self
 			agent.attack_range = attack_range
 			agent.attack_cooldown = attack_cooldown

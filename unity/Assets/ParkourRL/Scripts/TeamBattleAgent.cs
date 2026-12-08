@@ -1,6 +1,5 @@
 using UnityEngine;
 using LibSM64;
-using Unity.MLAgents;
 using Unity.MLAgents.Sensors;
 using Unity.MLAgents.Actuators;
 using System.Collections.Generic;
@@ -8,11 +7,11 @@ using System.Collections.Generic;
 namespace ParkourRL
 {
     /// <summary>
-    /// Agente Mario em batalha de times: trabalha com teammates para derrotar o time inimigo.
-    /// Observations include teammate and enemy positions.
-    /// Rewards based on enemy damage and teammate protection.
+    /// Mario in a team battle: fights with its teammates to defeat the other team.
+    /// Observations include teammate and enemy positions and health.
+    /// Individual rewards here; team rewards are given by TeamBattleEnvironment (MA-POCA).
     /// </summary>
-    public class TeamBattleAgent : Agent
+    public class TeamBattleAgent : MarioAgent
     {
         [Header("Mario Components")]
         [SerializeField] private SM64Mario marioComponent;
@@ -27,13 +26,7 @@ namespace ParkourRL
         [SerializeField] private int raycastCount = 8;
         [SerializeField] private float raycastDistance = 10f;
 
-        [HideInInspector] public Vector2 joystickInput;
-        [HideInInspector] public bool jumpPressed;
-        [HideInInspector] public bool kickPressed;
-        [HideInInspector] public bool stompPressed;
-        [HideInInspector] public Vector3 cameraLookDirection;
-
-        // Estado de combate
+        // Combat state
         public float currentHealth;
         public bool lastKickPressed = false;
         public bool lastStompPressed = false;
@@ -47,13 +40,12 @@ namespace ParkourRL
 
         // Tracking
         private Vector3 previousPosition;
-        private Vector3 startPosition;
         private float episodeTime;
         private const float MAX_EPISODE_TIME = 120f;
         private RaycastHit[] raycastHitsCache = new RaycastHit[1];
 
         /// <summary>
-        /// Retorna uma lista filtrada contendo apenas agentes que ainda existem e estao ativos.
+        /// Returns only the agents that still exist and are active.
         /// </summary>
         private List<TeamBattleAgent> GetValidAgents(List<TeamBattleAgent> source)
         {
@@ -77,31 +69,32 @@ namespace ParkourRL
         public override void Initialize()
         {
             base.Initialize();
-            ResetInputs();
+            ResetControls();
         }
 
         public override void OnEpisodeBegin()
         {
-            ResetInputs();
+            ResetForBattle();
+        }
+
+        /// <summary>Restores health and per-battle state, at the current position.</summary>
+        public void ResetForBattle()
+        {
+            ResetControls();
             currentHealth = maxHealth;
             episodeTime = 0f;
             previousPosition = transform.position;
-            startPosition = transform.position;
         }
 
-        private void ResetInputs()
+        private void ResetControls()
         {
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
-            cameraLookDirection = Vector3.forward;
+            ResetInputs();
             lastKickPressed = false;
             lastStompPressed = false;
         }
 
         /// <summary>
-        /// Define teammates (membros do mesmo time)
+        /// Sets the other members of this agent's team
         /// </summary>
         public void SetTeammates(List<TeamBattleAgent> allTeammates)
         {
@@ -114,21 +107,21 @@ namespace ParkourRL
         }
 
         /// <summary>
-        /// Define rivais (membros do time inimigo)
+        /// Sets the members of the enemy team
         /// </summary>
         public void SetRivals(List<TeamBattleAgent> allRivals)
         {
             rivals = new List<TeamBattleAgent>(allRivals);
         }
 
-        // ===== OBSERVACOES: 56 total =====
+        // ===== OBSERVATIONS: 56 total =====
         public override void CollectObservations(VectorSensor sensor)
         {
             Vector3 position = transform.position;
             Vector3 envOffset = battleEnvironment != null ? battleEnvironment.transform.position : Vector3.zero;
             Vector3 localPosition = position - envOffset;
 
-            // [3 obs] Position do Mario (normalizada)
+            // [3 obs] Mario position (normalized)
             sensor.AddObservation(localPosition.x / 50f);
             sensor.AddObservation(localPosition.y / 10f);
             sensor.AddObservation(localPosition.z / 50f);
@@ -161,7 +154,7 @@ namespace ParkourRL
                 }
             }
 
-            // [1 obs] Ground height abaixo
+            // [1 obs] Ground height below
             if (Physics.RaycastNonAlloc(position + Vector3.up * 0.5f, Vector3.down, raycastHitsCache, 20f) > 0)
             {
                 sensor.AddObservation(raycastHitsCache[0].distance / 20f);
@@ -174,8 +167,8 @@ namespace ParkourRL
             // [1 obs] Normalized time
             sensor.AddObservation(episodeTime / MAX_EPISODE_TIME);
 
-            // [15 obs] Information about up to 5 teammates: [posX, posZ, health]
-            // Ordenar por proximidade (filtrar destruidos primeiro)
+            // [15 obs] 5 teammate slots [posX, posZ, health], nearest first. A team of five has
+            // four teammates, so the last slot stays zero.
             List<TeamBattleAgent> sortedTeammates = GetValidAgents(teammates);
             sortedTeammates.Sort((a, b) =>
                 Vector3.Distance(position, a.transform.position).CompareTo(
@@ -186,7 +179,6 @@ namespace ParkourRL
                 if (i < sortedTeammates.Count)
                 {
                     Vector3 toTeammate = sortedTeammates[i].transform.position - position;
-                    float teammateDist = toTeammate.magnitude;
                     sensor.AddObservation(toTeammate.x / 50f);
                     sensor.AddObservation(toTeammate.z / 50f);
                     sensor.AddObservation(Mathf.Clamp(sortedTeammates[i].currentHealth / maxHealth, 0f, 1f));
@@ -199,7 +191,7 @@ namespace ParkourRL
                 }
             }
 
-            // [15 obs] Information about up to 5 rivals: [posX, posZ, health]
+            // [15 obs] 5 rival slots [posX, posZ, health], nearest first
             List<TeamBattleAgent> sortedRivals = GetValidAgents(rivals);
             sortedRivals.Sort((a, b) =>
                 Vector3.Distance(position, a.transform.position).CompareTo(
@@ -210,7 +202,6 @@ namespace ParkourRL
                 if (i < sortedRivals.Count)
                 {
                     Vector3 toRival = sortedRivals[i].transform.position - position;
-                    float rivalDist = toRival.magnitude;
                     sensor.AddObservation(toRival.x / 50f);
                     sensor.AddObservation(toRival.z / 50f);
                     sensor.AddObservation(Mathf.Clamp(sortedRivals[i].currentHealth / maxHealth, 0f, 1f));
@@ -219,7 +210,7 @@ namespace ParkourRL
                 {
                     sensor.AddObservation(0f);
                     sensor.AddObservation(0f);
-                    sensor.AddObservation(1f); // Inimigo ausente (considerado "morto")
+                    sensor.AddObservation(0f); // Eliminated enemy: no health
                 }
             }
 
@@ -265,15 +256,9 @@ namespace ParkourRL
             }
 
             if (nearestRivalForCam != null)
-            {
-                Vector3 toNearestRival = (nearestRivalForCam.transform.position - transform.position).normalized;
-                cameraLookDirection = toNearestRival;
-                cameraLookDirection.y = 0;
-                if (cameraLookDirection.sqrMagnitude < 0.01f)
-                    cameraLookDirection = Vector3.forward;
-            }
+                LookTowards(nearestRivalForCam.transform.position);
 
-            // ========== RECOMPENSAS ==========
+            // ========== REWARDS ==========
             episodeTime += Time.fixedDeltaTime;
             Vector3 currentPos = transform.position;
 
@@ -282,55 +267,33 @@ namespace ParkourRL
             float stepPenalty = (moveDelta < 0.05f) ? -0.01f : -0.003f;
             AddReward(stepPenalty);
 
-            // -- Recompensa por aproximar do inimigo mais proximo --
+            // -- Reward for staying close to the nearest enemy --
             float nearestRivalDistance = float.MaxValue;
-            TeamBattleAgent nearestRival = null;
             foreach (var rival in rivals)
             {
                 if (rival != null && rival.gameObject.activeInHierarchy && rival.currentHealth > 0)
                 {
                     float dist = Vector3.Distance(currentPos, rival.transform.position);
                     if (dist < nearestRivalDistance)
-                    {
                         nearestRivalDistance = dist;
-                        nearestRival = rival;
-                    }
                 }
             }
 
-            if (nearestRival != null && nearestRivalDistance < 30f)
+            if (nearestRivalDistance < 30f)
             {
-                // Recompensa maior quanto mais perto do inimigo (max 0.05 por step)
-                float approachReward = (1f - Mathf.Clamp01(nearestRivalDistance / 30f)) * 0.02f;
-                AddReward(approachReward);
+                // Larger the closer the enemy is (at most 0.02 per step)
+                AddReward((1f - Mathf.Clamp01(nearestRivalDistance / 30f)) * 0.02f);
             }
 
-            // -- Recompensa por atacar (detectada em ProcessCombatCollisions) --
-            // (Adicionada em DealDamage pelo environment)
+            // Hits are rewarded by TeamBattleEnvironment.DealDamage.
 
-            // -- Penalidade por sair da arena --
+            // -- Penalty for leaving the arena --
             if (battleEnvironment != null && battleEnvironment.IsOutOfBounds(currentPos))
             {
                 AddReward(-0.1f);
-                // Se saiu muito, terminar
-                if (Vector3.Distance(currentPos, startPosition) > 60f)
-                {
-                    AddReward(-5f);
-                    EndEpisode();
-                    return;
-                }
             }
-
-            // (Recompensas de time removidas -- agora distribuidas via MA-POCA AddGroupReward no TeamBattleEnvironment)
 
             previousPosition = currentPos;
-
-            // -- Timeout --
-            if (episodeTime >= MAX_EPISODE_TIME)
-            {
-                EndEpisode();
-                return;
-            }
         }
 
         public override void Heuristic(in ActionBuffers actionsOut)
@@ -345,33 +308,23 @@ namespace ParkourRL
             discreteActions[2] = Input.GetKey(KeyCode.LeftShift) ? 1 : 0; // Stomp
         }
 
-        // ===== METODOS DE COMBATE =====
+        // ===== COMBAT =====
 
         /// <summary>
-        /// Recebe dano
+        /// Takes damage
         /// </summary>
         public void TakeDamage(float damage)
         {
             currentHealth = Mathf.Max(0, currentHealth - damage);
-            AddReward(-1f); // Pequena penalidade por receber dano
+            AddReward(-1f); // Small penalty for being hit
         }
 
         /// <summary>
-        /// Aplica knockback ao Mario
+        /// Pushes Mario away from an attacker
         /// </summary>
         public void ApplyKnockback(Vector3 knockbackVector)
         {
-            // Teleportar Mario para a nova position
-            Vector3 newPos = transform.position + knockbackVector;
-            SM64Mario sm64 = GetComponent<SM64Mario>();
-            if (sm64 != null)
-            {
-                sm64.Teleport(newPos);
-            }
-            else
-            {
-                transform.position = newPos;
-            }
+            GetComponent<SM64Mario>().Teleport(transform.position + knockbackVector);
         }
 
         void Start()

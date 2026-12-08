@@ -16,6 +16,8 @@ import numpy as np
 
 OBS_SIZE = 42
 ACTION_SIZE = 5
+# Must match behaviorNames in CompetitiveParkourEnvironment.cs.
+BEHAVIORS = ("MarioParkourPPO", "MarioParkourSAC", "MarioParkourDQN")
 
 
 def convert_box_action(act):
@@ -42,17 +44,19 @@ def to_unity_action_tuple(act):
     return ActionTuple(continuous=cont, discrete=disc)
 
 
-def match_behaviors(behavior_names, behavior_filter):
-    """Select which Unity behaviors the shared policy drives."""
-    if not behavior_filter:
-        return list(behavior_names)
-    out = []
-    for name in behavior_names:
-        for f in behavior_filter:
-            if f.lower() in name.lower():
-                out.append(name)
-                break
-    return out or list(behavior_names)
+def wait_for_behaviors(env, wanted, max_steps=100):
+    """Returns the full behavior names ("Name?team=0") of the wanted behaviors.
+
+    The scenes spawn their Marios half a second after loading, so the behaviors are
+    usually not known yet right after env.reset().
+    """
+    for _ in range(max_steps):
+        by_name = {full.split("?")[0]: full for full in env.behavior_specs}
+        if all(name in by_name for name in wanted):
+            return [by_name[name] for name in wanted]
+        env.step()
+    raise RuntimeError(f"Behaviors {list(wanted)} not found; the scene has "
+                       f"{list(env.behavior_specs)}")
 
 
 def load_common_config(path):
@@ -99,27 +103,6 @@ class CsvLogger:
             pass
 
 
-class MockUnityStream:
-    """Random-obs stand-in for the Unity decision/terminal stream (smoke tests).
-
-    Yields (obs, reward, done) triples so each framework's rollout + update math
-    can be exercised without Unity or mlagents_envs installed.
-    """
-
-    def __init__(self, obs_size=OBS_SIZE, seed=0, done_prob=0.02):
-        self.obs_size = obs_size
-        self.rng = np.random.default_rng(seed)
-        self.done_prob = done_prob
-        self._obs = self.rng.uniform(-1, 1, size=(obs_size,)).astype(np.float32)
-
-    def step(self):
-        obs = self._obs
-        reward = float(self.rng.normal(0, 1))
-        done = bool(self.rng.random() < self.done_prob)
-        self._obs = self.rng.uniform(-1, 1, size=(self.obs_size,)).astype(np.float32)
-        return obs, reward, done
-
-
 def maybe_mlflow_run(run_name, experiment, params):
     """Start an MLflow run if mlflow is installed, else a no-op context."""
 
@@ -136,6 +119,8 @@ def maybe_mlflow_run(run_name, experiment, params):
     try:
         import mlflow
 
+        # The same store as the other trainers (artifacts still go to ./mlruns).
+        mlflow.set_tracking_uri("sqlite:///mlflow.db")
         mlflow.set_experiment(experiment)
         run = mlflow.start_run(run_name=run_name)
         for k, v in params.items():

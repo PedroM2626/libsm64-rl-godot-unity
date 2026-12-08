@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace LibSM64
 {
+    // Runs before other scripts so that their FixedUpdate (and ML-Agents) see this step's Mario state.
+    [DefaultExecutionOrder(-100)]
     public class SM64Context : MonoBehaviour
     {
         static SM64Context s_instance = null;
@@ -13,6 +15,14 @@ namespace LibSM64
 
         void Awake()
         {
+            if( s_instance != null && s_instance != this )
+            {
+                // libsm64 keeps global state: only one context may exist.
+                Destroy( this );
+                return;
+            }
+            s_instance = this;
+
             Interop.GlobalInit( File.ReadAllBytes( Application.dataPath + "/../baserom.us.z64" ));
             RefreshStaticTerrain();
         }

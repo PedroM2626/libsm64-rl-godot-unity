@@ -2,7 +2,9 @@
 
 Scene: CompetitiveParkour.unity (behaviors MarioParkourPPO/SAC/DQN).
 Does NOT use ML-Agents YAML — bridges UnityEnvironment directly.
-Deprecated duplicate: train_simultaneous_sb3.py (now a shim delegating here).
+train_simultaneous_sb3.py is a deprecated alias of this script.
+
+Models are saved to models/<run-id>/; continue a run with --run-id <run-id> --resume.
 """
 import os
 import argparse
@@ -15,7 +17,10 @@ from torch.utils.tensorboard import SummaryWriter
 
 from mlagents_envs.environment import UnityEnvironment
 from mlagents_envs.base_env import ActionTuple
+from mlagents_envs.exception import UnityCommunicatorStoppedException
 from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
+
+from benchmarks.unity_shared import BEHAVIORS, wait_for_behaviors
 
 import gymnasium as gym
 from gymnasium import spaces
@@ -24,16 +29,15 @@ from stable_baselines3.common.logger import Logger
 import torch as th
 
 
-def export_onnx(model, path, is_dqn=False):
+def export_onnx(model, path):
     """
-    Export the SB3 policy to ONNX for EXTERNAL (Python) inference.
+    Export the deterministic SB3 policy to ONNX.
 
-    LIMITATION: this is NOT a Unity Barracuda / ML-Agents compatible model.
-    ML-Agents expects version_number metadata + split continuous/discrete
-    outputs matching ActionSpec(2, [2,2,2]). The DQN export additionally
-    outputs a single int in [0,18) (see convert_dqn_action) which Unity
-    cannot consume directly — run DQN via this Python bridge, or retrain
-    the slot with PPO/SAC for in-Unity inference.
+    This is not an ML-Agents model: it cannot be assigned to Behavior Parameters,
+    which expect version metadata and separate continuous/discrete outputs. The
+    PPO and SAC exports (one 5-value output) can be run in Unity by OnnxEvalRunner.
+    The DQN export outputs one of its 18 action indices (see convert_dqn_action)
+    and is only usable from Python.
     """
     class OnnxWrapper(th.nn.Module):
         def __init__(self, policy):
@@ -58,7 +62,7 @@ def export_onnx(model, path, is_dqn=False):
         input_names=["vector_observation"],
         output_names=["action"],
     )
-    print(f"[OK] SB3 ONNX (external inference only, not Barracuda) -> {path}")
+    print(f"[OK] SB3 ONNX (not an ML-Agents model) -> {path}")
 
 
 class CompetitiveParkourEnv(gym.Env):
@@ -109,14 +113,21 @@ def convert_box_action(act):
     return ActionTuple(continuous=cont, discrete=disc)
 
 
+def checkpoint_name(behavior_name):
+    """Behavior names carry a team suffix ("MarioParkourPPO?team=0"); files do not."""
+    return behavior_name.split("?")[0]
+
+
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Train PPO, SAC and DQN side by side on CompetitiveParkour.")
     parser.add_argument("--env", type=str, default=None, help="Path to Unity executable (None to run via Play in the Unity Editor)")
     parser.add_argument("--run-id", type=str, default=f"CompetitiveParkour_SB3_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
     parser.add_argument("--resume", action="store_true", help="Resume from checkpoint if exists")
     parser.add_argument("--force", action="store_true", help="Overwrite (ignore previous models)")
     parser.add_argument("--tb-logdir", type=str, default="./tensorboard_logs", help="TensorBoard log directory")
     parser.add_argument("--time-scale", type=float, default=3.0, help="Unity time scale")
+    parser.add_argument("--no-graphics", action="store_true", help="Run the Unity player without rendering")
+    parser.add_argument("--max-steps", type=int, default=0, help="Stop after this many environment steps (0 = until Ctrl+C)")
     args = parser.parse_args()
 
     # MLOps: Initialize Tracking
@@ -164,20 +175,13 @@ def main():
         print("[*] Waiting for Unity connection (Press Play in the CompetitiveParkour scene)...")
         channel = EngineConfigurationChannel()
         channel.set_configuration_parameters(time_scale=args.time_scale)
-        env = UnityEnvironment(file_name=args.env, side_channels=[channel], no_graphics=False)
+        env = UnityEnvironment(file_name=args.env, side_channels=[channel], no_graphics=args.no_graphics)
         env.reset()
-        
-        behavior_names = list(env.behavior_specs.keys())
+
+        behavior_names = wait_for_behaviors(env, BEHAVIORS)
         print(f"[*] Behaviors detected in scene: {behavior_names}")
 
-        # Initial observations
         obs_dict = {}
-        for name in behavior_names:
-            dec, term = env.get_steps(name)
-            if len(dec) > 0:
-                obs_dict[name] = dec.obs[0][0]
-            else:
-                obs_dict[name] = np.zeros(42, dtype=np.float32)
 
         # Per-agent metrics
         ep_rewards = {name: 0.0 for name in behavior_names}
@@ -188,17 +192,7 @@ def main():
         # Last action data for PPO (needs to be stored between steps)
         last_ppo_data = {}
         
-        # Aggregated metrics per model
-        model_types = {}
-        for name in behavior_names:
-            if "PPO" in name:
-                model_types[name] = "PPO"
-            elif "SAC" in name:
-                model_types[name] = "SAC"
-            elif "DQN" in name:
-                model_types[name] = "DQN"
-            else:
-                model_types[name] = "Unknown"
+        model_types = {name: checkpoint_name(name)[-3:] for name in behavior_names}
 
         # PPO episode_start counters
         ppo_episode_start = {name: True for name in behavior_names if "PPO" in name}
@@ -210,7 +204,7 @@ def main():
         
         try:
             print("[*] Competitive training started successfully!")
-            while True:
+            while args.max_steps <= 0 or step < args.max_steps:
                 # ---- Single get_steps per iteration (standard ML-Agents pattern) ----
                 # This returns results from the PREVIOUS env.step() (or env.reset()).
                 # We process rewards/terminals AND compute new actions in one pass.
@@ -262,6 +256,7 @@ def main():
                             elif "DQN" in name:
                                 next_obs_term = term.obs[0][0]
                                 dqn.replay_buffer.add(old_obs, next_obs_term, np.array([last_sb3_actions[name]]), reward, True, [{}])
+                                dqn._on_step()  # periodic target network update
                                 if step > dqn.learning_starts and step % 10 == 0:
                                     dqn.train(batch_size=dqn.batch_size, gradient_steps=1)
 
@@ -271,11 +266,10 @@ def main():
 
                         # Episode-end bookkeeping
                         ep_counts[name] += 1
-                        model = model_types.get(name, "Unknown")
                         elapsed = time_module.time() - ep_start_times[name]
 
                         print(f"[{name}] Ep {ep_counts[name]} | Reward: {ep_rewards[name]:.2f} | Steps: {ep_lengths[name]} | Time: {elapsed:.1f}s | Total steps: {step}")
-                        clean_name = name.replace("?", "_").replace("=", "_").replace("-", "_")
+                        clean_name = checkpoint_name(name)
                         mlflow.log_metric(f"{clean_name}_reward", ep_rewards[name], step=ep_counts[name])
                         mlflow.log_metric(f"{clean_name}_length", ep_lengths[name], step=ep_counts[name])
                         mlflow.log_metric(f"{clean_name}_time", elapsed, step=ep_counts[name])
@@ -301,7 +295,7 @@ def main():
                                 export_onnx(sac, onnx_path)
                             elif "DQN" in name:
                                 dqn.save(model_path)
-                                export_onnx(dqn, onnx_path, is_dqn=True)
+                                export_onnx(dqn, onnx_path)
 
                     # --- 2) Process decision steps (agent needs next action) ---
                     if len(dec) > 0:
@@ -345,6 +339,7 @@ def main():
 
                             elif "DQN" in name:
                                 dqn.replay_buffer.add(old_obs, new_obs, np.array([last_sb3_actions[name]]), reward, False, [{}])
+                                dqn._on_step()  # periodic target network update
                                 if step > dqn.learning_starts and step % 10 == 0:
                                     dqn.train(batch_size=dqn.batch_size, gradient_steps=1)
 
@@ -398,7 +393,7 @@ def main():
                     # In-progress episode info
                     in_progress = []
                     for n in behavior_names:
-                        short = model_types.get(n, "?")
+                        short = model_types[n]
                         ep_time = now - ep_start_times[n]
                         in_progress.append(f"{short}:{ep_rewards[n]:.1f}r/{ep_time:.0f}s")
                     progress_str = ", ".join(in_progress)
@@ -413,18 +408,17 @@ def main():
                     last_progress_time = now
 
         except KeyboardInterrupt:
-            print("[!] Training interrupted by user. Saving final models...")
-            os.makedirs(f"models/{args.run_id}", exist_ok=True)
-            ppo.save(f"models/{args.run_id}/MarioParkourPPO_final.zip")
-            sac.save(f"models/{args.run_id}/MarioParkourSAC_final.zip")
-            dqn.save(f"models/{args.run_id}/MarioParkourDQN_final.zip")
-            
-            export_onnx(ppo, f"models/{args.run_id}/MarioParkourPPO_final.onnx")
-            export_onnx(sac, f"models/{args.run_id}/MarioParkourSAC_final.onnx")
-            export_onnx(dqn, f"models/{args.run_id}/MarioParkourDQN_final.onnx", is_dqn=True)
-            
-            mlflow.log_artifact(f"models/{args.run_id}", "models_final")
+            print("[!] Training interrupted by user.")
+        except UnityCommunicatorStoppedException:
+            print("[!] Unity closed the connection.")
         finally:
+            print("[*] Saving final models...")
+            os.makedirs(f"models/{args.run_id}", exist_ok=True)
+            for name, model in (("MarioParkourPPO", ppo), ("MarioParkourSAC", sac), ("MarioParkourDQN", dqn)):
+                # "_model.zip" is what --resume loads.
+                model.save(f"models/{args.run_id}/{name}_model.zip")
+                export_onnx(model, f"models/{args.run_id}/{name}_model.onnx")
+            mlflow.log_artifacts(f"models/{args.run_id}", "models_final")
             env.close()
             tb_writer.close()
 

@@ -130,6 +130,9 @@ namespace LibSM64
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         delegate void DebugPrintFuncDelegate(string str);
 
+        // Kept in a static field: the native side holds the pointer for as long as libsm64 runs.
+        static readonly DebugPrintFuncDelegate debugPrintDelegate = debugPrintCallback;
+
         static public Texture2D marioTexture { get; private set; }
         static public bool isGlobalInit { get; private set; }
 
@@ -140,12 +143,11 @@ namespace LibSM64
 
         public static void GlobalInit( byte[] rom )
         {
-            var callbackDelegate = new DebugPrintFuncDelegate( debugPrintCallback );
             var romHandle = GCHandle.Alloc( rom, GCHandleType.Pinned );
             var textureData = new byte[ 4 * SM64_TEXTURE_WIDTH * SM64_TEXTURE_HEIGHT ];
             var textureDataHandle = GCHandle.Alloc( textureData, GCHandleType.Pinned );
 
-            sm64_global_init( romHandle.AddrOfPinnedObject(), textureDataHandle.AddrOfPinnedObject(), Marshal.GetFunctionPointerForDelegate( callbackDelegate ));
+            sm64_global_init( romHandle.AddrOfPinnedObject(), textureDataHandle.AddrOfPinnedObject(), Marshal.GetFunctionPointerForDelegate( debugPrintDelegate ));
 
             Color32[] cols = new Color32[ SM64_TEXTURE_WIDTH * SM64_TEXTURE_HEIGHT ];
             marioTexture = new Texture2D( SM64_TEXTURE_WIDTH, SM64_TEXTURE_HEIGHT );

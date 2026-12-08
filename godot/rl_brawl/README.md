@@ -13,6 +13,7 @@ Open the environment scene and edit the exported TeamConfig array:
 - team_color: overlay color for the team
 - team_texture: optional texture overlay for the team
 - team_size: number of Marios in the team
+- onnx_model_path: optional ONNX policy that drives the team (requirements in section 8 of the Godot README)
 
 Other useful settings are in brawl_env.gd:
 - attack_range, attack_cooldown, damage_wedges
@@ -20,7 +21,7 @@ Other useful settings are in brawl_env.gd:
 - max_enemies_observed, max_allies_observed
 
 ## Training command example
-From the repository root, with the virtualenv active and a release export of the project:
+From the `godot/` folder, with the virtualenv active and a release export of the project:
 
 ```bash
 python rl_brawl/train.py --env_path "C:/path/to/BrawlBuild.exe" --n_parallel 4 --speedup 8 --timesteps 1000000 --experiment_dir "logs/brawl" --experiment_name "brawl_run1"

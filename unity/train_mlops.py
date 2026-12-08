@@ -1,11 +1,16 @@
 """Canonical MLOps wrapper around `mlagents-learn` with MLflow tracking.
 
-Usage: python train_mlops.py --config Assets/ParkourRL/Config/mario_parkour.yaml --run-id v1
-Deprecated duplicate: trainer_mlflow.py (now a shim delegating here).
+Usage:
+  python train_mlops.py --config Assets/ParkourRL/Config/mario_parkour.yaml --run-id v1
+  python train_mlops.py --run-id v1 --resume --env <player> --no-graphics
+
+Arguments it does not know are passed on to mlagents-learn.
+trainer_mlflow.py is a deprecated alias of this script.
 """
 import mlflow
 import subprocess
 import os
+import sys
 import argparse
 import yaml
 from datetime import datetime
@@ -13,16 +18,20 @@ from datetime import datetime
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="Assets/ParkourRL/Config/mario_parkour.yaml")
-    parser.add_argument("--run-id", default=f"Parkour_Simultaneous_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+    parser.add_argument("--run-id", help="Default: <config name>_<timestamp>")
     parser.add_argument("--env", help="Path to Unity build (optional)")
-    return parser.parse_args()
+    args, extra = parser.parse_known_args()
+    if not args.run_id:
+        name = os.path.splitext(os.path.basename(args.config))[0]
+        args.run_id = f"{name}_{datetime.now():%Y%m%d_%H%M%S}"
+    return args, extra
 
 def main():
-    args = parse_args()
+    args, extra = parse_args()
     
     # MLOps: Setup MLflow
     mlflow.set_tracking_uri("sqlite:///mlflow.db")
-    mlflow.set_experiment("Mario_Parkour_Simultaneous_PPO_SAC_DQN")
+    mlflow.set_experiment("Mario_MLAgents")
     
     with mlflow.start_run(run_name=args.run_id) as run:
         print(f"[*] Started MLflow run: {run.info.run_id}")
@@ -30,8 +39,7 @@ def main():
         # MLOps: Register artifacts and hyperparameters
         mlflow.log_artifact(args.config)
         mlflow.log_param("config_file", args.config)
-        mlflow.log_param("model_type", "Multi-Agent PPO+SAC+DQN(PPO-variant)")
-        
+
         with open(args.config, 'r') as f:
             config_data = yaml.safe_load(f)
             # Log some basic configurations
@@ -43,13 +51,13 @@ def main():
         
         # Prepare mlagents command
         cmd = [
-            "mlagents-learn",
+            sys.executable, "-m", "mlagents.trainers.learn",
             args.config,
             "--run-id", args.run_id,
-            "--force"
         ]
         if args.env:
             cmd.extend(["--env", args.env])
+        cmd.extend(extra)
             
         print(f"[*] Running command: {' '.join(cmd)}")
         

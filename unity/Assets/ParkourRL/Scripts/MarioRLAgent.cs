@@ -8,7 +8,7 @@ using System.Linq;
 
 namespace ParkourRL
 {
-    public class MarioRLAgent : Agent
+    public class MarioRLAgent : MarioAgent
     {
         [Header("Mario Components")]
         [SerializeField] private SM64Mario marioComponent;
@@ -29,12 +29,6 @@ namespace ParkourRL
         [Header("Observations")]
         [SerializeField] private int raycastCount = 8;
         [SerializeField] private float raycastDistance = 10f;
-
-        [HideInInspector] public Vector2 joystickInput;
-        [HideInInspector] public bool jumpPressed;
-        [HideInInspector] public bool kickPressed;
-        [HideInInspector] public bool stompPressed;
-        [HideInInspector] public Vector3 cameraLookDirection;
 
         private Vector3 startPosition;
         private Vector3 previousPosition;
@@ -60,15 +54,6 @@ namespace ParkourRL
         // Cache array for Raycasts to prevent ALLOC_TEMP_MAIN leakage
         private RaycastHit[] raycastHitsCache = new RaycastHit[1];
 
-        private float GetCurriculumLessonValue()
-        {
-            var academy = Unity.MLAgents.Academy.Instance;
-            if (academy == null)
-                return -1f;
-
-            return academy.EnvironmentParameters.GetWithDefault("spawn_lesson", -1f);
-        }
-
         void Awake()
         {
             if (marioComponent == null)
@@ -78,11 +63,7 @@ namespace ParkourRL
         public override void Initialize()
         {
             base.Initialize();
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
-            cameraLookDirection = Vector3.forward;
+            ResetInputs();
         }
 
         public override void OnEpisodeBegin()
@@ -98,10 +79,7 @@ namespace ParkourRL
                 transform.position = startPosition;
             }
 
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
+            ResetInputs();
 
             initialDistanceToGoal = GetDistanceToGoal();
             previousDistanceToGoal = initialDistanceToGoal;
@@ -214,21 +192,16 @@ namespace ParkourRL
                 Mathf.Clamp(actions.ContinuousActions[1], -1f, 1f)
             );
 
-            // Discrete action: Jump + Kick (for competitive mode too)
+            // Discrete action: Jump (this behavior has no Kick/Stomp)
             jumpPressed = actions.DiscreteActions[0] == 1;
             kickPressed = false;
             stompPressed = false;
 
             // Point camera toward goal (movement direction)
             if (targetGoal != null)
-            {
-                cameraLookDirection = (targetGoal.position - transform.position).normalized;
-                cameraLookDirection.y = 0;
-                if (cameraLookDirection.sqrMagnitude < 0.01f)
-                    cameraLookDirection = Vector3.forward;
-            }
+                LookTowards(targetGoal.position);
 
-            // ========== OLD STYLE REWARD (COMPLETE THE REAL PARKOUR) ==========
+            // ========== REWARDS ==========
             episodeTime += Time.fixedDeltaTime;
             Vector3 currentPos = transform.position;
             float currentDistance = GetDistanceToGoal();
@@ -242,10 +215,8 @@ namespace ParkourRL
             UpdateCheckpointReward();
 
             // Dense reward for real progress toward the goal.
-            if (distanceDelta > 0.01f)
-            {
-                AddReward(distanceDelta * 1.0f);
-            }
+            // Symmetric, so walking back and forth cannot accumulate reward.
+            AddReward(distanceDelta);
 
             // Intermediate progress milestone to stabilize exploration.
             if (currentDistance < bestDistanceToGoal - 2.0f)
@@ -256,6 +227,17 @@ namespace ParkourRL
 
             previousDistanceToGoal = currentDistance;
             previousPosition = currentPos;
+
+            // Platform check - reward for following the correct path
+            CheckPlatforms();
+
+            if (GoalArea.Contains(targetGoal, currentPos))
+            {
+                AddReward(50f);
+                ReportEpisodeResult(true);
+                EndEpisode();
+                return;
+            }
 
             // Fall: strong penalty, but without completely preventing exploration.
             if (currentPos.y < startPosition.y - 3.0f)
@@ -282,82 +264,50 @@ namespace ParkourRL
                 Debug.Log($"[Mario] Step {StepCount}: Dist={currentDistance:F1}, Best={bestDistanceToGoal:F1}, " +
                           $"Reward={GetCumulativeReward():F2}, Pos={currentPos}, Y={currentPos.y:F2}");
             }
-
-            // Platform check - reward for following the correct path
-            CheckPlatforms();
-
-            // Immediate goal proximity check - uses approximate area
-            if (IsInGoalArea() && !episodeResultReported)
-            {
-                AddReward(50f);
-                ReportEpisodeResult(true);
-                EndEpisode();
-            }
         }
 
         /// <summary>
-        /// Detects SM64StaticTerrain platforms ONLY from the same environment and sorts by distance from spawn
+        /// Collects the platforms of this environment that lie between the spawn point and the
+        /// goal, ordered from the farthest to the closest to the goal.
         /// </summary>
         private void DetectPlatforms()
         {
             if (!autoDetectPlatforms)
                 return;
 
-            // Calculate environment offset (for parallel environments)
-            Vector3 envOffset = environment != null ? environment.transform.position : Vector3.zero;
-            Vector3 spawnPosLocal = startPosition - envOffset; // Position relativa ao environment
+            // The platforms are scene roots; each parallel copy keeps its own under its root object.
+            Transform environmentRoot = environment != null ? environment.transform.parent : null;
+            float spawnToGoal = targetGoal != null ? HorizontalDistance(startPosition, targetGoal.position) : float.MaxValue;
+            List<Collider> platforms = new List<Collider>();
 
-            // Find all objects with SM64StaticTerrain
-            LibSM64.SM64StaticTerrain[] terrains = FindObjectsOfType<LibSM64.SM64StaticTerrain>();
-            List<Collider> platformColliders = new List<Collider>();
-            List<Vector3> centers = new List<Vector3>();
-
-            foreach (var terrain in terrains)
+            foreach (var terrain in FindObjectsOfType<LibSM64.SM64StaticTerrain>())
             {
-                // Skip the death floor (DeathFloor) and floors too far below
-                if (terrain.gameObject.name.ToLower().Contains("death") || 
+                // Skip other environments, the death floor and floors too far below
+                if (terrain.transform.parent != environmentRoot ||
+                    terrain.gameObject.name.ToLower().Contains("death") ||
                     terrain.transform.position.y < -15f)
                     continue;
 
-                // FILTER: Only platforms from the same environment (near spawn)
-                Vector3 terrainPosLocal = terrain.transform.position - envOffset;
-                float horizontalDistToSpawn = Vector3.Distance(
-                    new Vector3(terrainPosLocal.x, 0, terrainPosLocal.z),
-                    new Vector3(spawnPosLocal.x, 0, spawnPosLocal.z)
-                );
-                
-                // Ignore platforms from other environments (too far > 50m)
-                if (horizontalDistToSpawn > 50f)
+                Collider col = terrain.GetComponent<Collider>();
+                if (col == null)
                     continue;
 
-                Collider col = terrain.GetComponent<Collider>();
-                if (col != null)
-                {
-                    platformColliders.Add(col);
-                    centers.Add(col.bounds.center);
-                }
+                // Skip the platform under the spawn point and the ones behind it
+                if (targetGoal != null && HorizontalDistance(col.bounds.center, targetGoal.position) > spawnToGoal - 1f)
+                    continue;
+
+                platforms.Add(col);
             }
 
-            // Sort by distance from spawn (nearest to farthest)
-            var sortedIndices = Enumerable.Range(0, platformColliders.Count)
-                .OrderBy(i => Vector3.Distance(startPosition, centers[i]))
-                .ToList();
+            detectedPlatforms = (targetGoal != null
+                ? platforms.OrderByDescending(p => HorizontalDistance(p.bounds.center, targetGoal.position))
+                : platforms.OrderBy(p => HorizontalDistance(p.bounds.center, startPosition))).ToArray();
+            platformCenters = detectedPlatforms.Select(p => p.bounds.center).ToArray();
+        }
 
-            detectedPlatforms = sortedIndices.Select(i => platformColliders[i]).ToArray();
-            platformCenters = sortedIndices.Select(i => centers[i]).ToArray();
-
-            if (detectedPlatforms.Length > 0)
-            {
-                Debug.Log($"[Mario] {detectedPlatforms.Length} platforms detected in environment (offset: {envOffset})");
-                for (int i = 0; i < detectedPlatforms.Length; i++)
-                {
-                    Debug.Log($"  Plataforma {i}: {detectedPlatforms[i].name} em {platformCenters[i]}");
-                }
-            }
-            else
-            {
-                Debug.LogWarning($"[Mario] No platforms detected in environment (offset: {envOffset})!");
-            }
+        private static float HorizontalDistance(Vector3 a, Vector3 b)
+        {
+            return Vector2.Distance(new Vector2(a.x, a.z), new Vector2(b.x, b.z));
         }
 
         /// <summary>
@@ -385,8 +335,8 @@ namespace ParkourRL
                 new Vector3(platformCenters[currentPlatformIndex].x, 0, platformCenters[currentPlatformIndex].z)
             );
 
-            // Check if above the platform (height)
-            bool isAbovePlatform = transform.position.y >= (bounds.min.y - 0.5f) && 
+            // Check if above the platform (height): its top, not its sunken body
+            bool isAbovePlatform = transform.position.y >= (bounds.max.y - 0.5f) && 
                                    transform.position.y <= (bounds.max.y + 5f);
 
             // Check if within the platform area
@@ -394,8 +344,6 @@ namespace ParkourRL
             {
                 platformsReached[currentPlatformIndex] = true;
                 AddReward(platformReward);
-                Debug.Log($"[Mario] Plataforma {currentPlatformIndex} ({targetPlatform.name}) reached! " +
-                          $"+{platformReward} reward | Dist: {horizontalDist:F1}m, Raio: {reachRadius:F1}m");
                 currentPlatformIndex++;
                 
                 // Reset checkpoint distances for the next platform
@@ -437,8 +385,8 @@ namespace ParkourRL
         }
 
         /// <summary>
-        /// Updates rewards based on proximity to checkpoint (next platform)
-        /// Isso evita que o Mario pule no void tentando ir direto ao goal
+        /// Updates rewards based on proximity to the checkpoint (next platform).
+        /// This discourages jumping into the void trying to go straight to the goal.
         /// </summary>
         private void UpdateCheckpointReward()
         {
@@ -449,21 +397,15 @@ namespace ParkourRL
 
             float currentDistToNext = GetDistanceToNextPlatform();
             
-            // Reward for progressing toward the next platform (checkpoint)
-            float checkpointDelta = previousDistanceToNextPlatform - currentDistToNext;
-            if (checkpointDelta > 0.01f)
-            {
-                // Reward proportional to progress toward the platform
-                // Multiplier larger than goal to prioritize platforms
-                AddReward(checkpointDelta * 2.0f);
-            }
-            
+            // Progress toward the next platform, weighted above progress toward the goal.
+            // Symmetric, so walking back and forth cannot accumulate reward.
+            AddReward((previousDistanceToNextPlatform - currentDistToNext) * 2.0f);
+
             // Checkpoint progress milestone (every 2m closer)
             if (currentDistToNext < bestDistanceToNextPlatform - 2.0f)
             {
                 AddReward(3.0f); // Bonus larger than goal's (which is 2.0f)
                 bestDistanceToNextPlatform = currentDistToNext;
-                Debug.Log($"[Mario] Checkpoint: {currentDistToNext:F1}m ate plataforma {currentPlatformIndex} | +3 reward");
             }
             
             // Penalty for moving too far from checkpoint (prevent "exploration" in the void)
@@ -474,30 +416,6 @@ namespace ParkourRL
             }
             
             previousDistanceToNextPlatform = currentDistToNext;
-        }
-
-        /// <summary>
-        /// Checks if Mario is in the goal area (not exact coordinates)
-        /// </summary>
-        private bool IsInGoalArea()
-        {
-            if (targetGoal == null)
-                return false;
-
-            // Try to get the goal's Collider to use bounds
-            Collider goalCollider = targetGoal.GetComponent<Collider>();
-            if (goalCollider != null && goalCollider.isTrigger)
-            {
-                // If it has a trigger, check if within bounds
-                return goalCollider.bounds.Contains(transform.position);
-            }
-
-            // Fallback: use distance with larger radius (approximate area)
-            float dist = Vector3.Distance(
-                new Vector3(transform.position.x, 0, transform.position.z),
-                new Vector3(targetGoal.position.x, 0, targetGoal.position.z)
-            );
-            return dist < 5f; // 5 meter radius for the goal
         }
 
         public override void Heuristic(in ActionBuffers actionsOut)
@@ -526,7 +444,7 @@ namespace ParkourRL
                 float moved = Vector3.Distance(transform.position, startPosition);
                 if (moved < 0.5f)
                 {
-                    Debug.LogWarning($"[Mario] PRESO! Step {StepCount}, Pos: {transform.position}, CumReward: {GetCumulativeReward():F2}");
+                    Debug.LogWarning($"[Mario] Stuck at step {StepCount}, Pos: {transform.position}, CumReward: {GetCumulativeReward():F2}");
                 }
             }
         }
@@ -538,27 +456,6 @@ namespace ParkourRL
             Vector3 a = transform.position;
             Vector3 b = targetGoal.position;
             return Vector3.Distance(new Vector3(a.x, 0, a.z), new Vector3(b.x, 0, b.z));
-        }
-
-        void OnTriggerEnter(Collider other)
-        {
-            if (other.CompareTag("Goal") && !episodeResultReported)
-            {
-                AddReward(50f);
-                ReportEpisodeResult(true);
-                EndEpisode();
-            }
-        }
-
-        void OnTriggerStay(Collider other)
-        {
-            // Backup: if the agent stays inside the goal but OnTriggerEnter doesn't fire
-            if (other.CompareTag("Goal") && !episodeResultReported)
-            {
-                AddReward(50f);
-                ReportEpisodeResult(true);
-                EndEpisode();
-            }
         }
 
         private void ReportEpisodeResult(bool success)

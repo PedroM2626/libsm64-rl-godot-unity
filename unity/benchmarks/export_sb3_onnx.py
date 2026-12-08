@@ -1,9 +1,8 @@
 """Export a trained SB3 PPO checkpoint to Box(5) ONNX for in-Unity eval.
 
 Reuses train_competitive_sb3.export_onnx (single [1,42] in -> [1,5] out,
-deterministic). Run AFTER the 1M benchmark:
-  venv_mlagents\\Scripts\\python.exe benchmarks/export_sb3_onnx.py \
-    --checkpoint benchmarks/runs/one_m/ppo_sb3_seed0.zip
+deterministic). Run after a benchmark run:
+  python benchmarks/export_sb3_onnx.py --checkpoint benchmarks/runs/one_m/ppo_sb3_seed0.zip
 """
 import argparse
 import os
@@ -24,7 +23,7 @@ def main(argv=None):
     out = args.out or os.path.splitext(args.checkpoint)[0] + ".onnx"
     model = PPO.load(args.checkpoint)
     export_onnx(model, out)
-    print(f"[OK] SB3 ONNX (Box5, in-Unity eval ready) -> {out}")
+    print("     Copy it to Assets/ParkourRL/Models/Eval/sb3_seed0.onnx for OnnxEvalRunner.")
 
 
 if __name__ == "__main__":

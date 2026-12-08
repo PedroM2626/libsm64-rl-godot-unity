@@ -221,6 +221,7 @@ def main(argv: Optional[List[str]] = None):
         for _i in range(args.timesteps):
             action, _state = model.predict(obs, deterministic=True)
             obs, _reward, _done, _info = env.step(action)
+        cleanup(model)
     else:
         learn_arguments = dict(total_timesteps=args.timesteps, tb_log_name=args.experiment_name)
         if args.save_checkpoint_frequency:

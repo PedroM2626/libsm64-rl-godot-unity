@@ -23,17 +23,14 @@ class CentralCriticModel(TorchModelV2, nn.Module):
         self._obs_size = obs_size
         self._state_size = state_size
 
+        if model_config.get("free_log_std"):
+            raise ValueError("free_log_std does not work with a tuple action space")
+
         self.policy_model = FullyConnectedNetwork(
             orig_space.spaces["obs"], action_space, num_outputs, model_config, name + "_policy"
         )
-        
-        # The value model outputs a single scalar (1). It cannot use free_log_std=True
-        # because free_log_std requires num_outputs to be divisible by 2.
-        value_model_config = model_config.copy()
-        value_model_config["free_log_std"] = False
-        
         self.value_model = FullyConnectedNetwork(
-            orig_space.spaces["state"], action_space, 1, value_model_config, name + "_value"
+            orig_space.spaces["state"], action_space, 1, model_config, name + "_value"
         )
         self._value_out = None
 

@@ -1,27 +1,32 @@
-# mario64-RL
+# libsm64-rl-godot-unity
 
-Reinforcement Learning com o Mario do **Super Mario 64** em duas engines. Os dois
-projetos usam a [libsm64](https://github.com/libsm64/libsm64) e são
-independentes: cada um tem código, dependências e documentação próprios.
+Reinforcement Learning with **Super Mario 64's Mario physics** in two engines,
+Godot and Unity.
 
-| Pasta | Engine | Ambientes | Treino | Documentação |
+This is **not** the game, a port of it or an emulator. Both projects use
+[libsm64](https://github.com/libsm64/libsm64), which exposes Mario's movement code
+as a library, to drive a Mario inside scenes built for training agents. You need
+your own ROM, which libsm64 reads Mario's model and animations from.
+
+| Folder | Engine | Environments | Training | Documentation |
 |---|---|---|---|---|
-| [`godot/`](godot) | Godot 4.5.2 | parkour, perseguição, batalha em times | Stable-Baselines3 (PPO) e RLlib (MAPPO) | [`godot/README.md`](godot/README.md) |
-| [`unity/`](unity) | Unity 2022.3.62f3 | parkour, parkour competitivo, Dreamer, perseguição, batalha em times | ML-Agents, Stable-Baselines3 e um Dreamer simplificado | [`unity/README.md`](unity/README.md) |
+| [`godot/`](godot) | Godot 4.5.2 | parkour, chase, team battle | Stable-Baselines3 (PPO) and RLlib (MAPPO) | [`godot/README.md`](godot/README.md) |
+| [`unity/`](unity) | Unity 2022.3.62f3 | parkour, competitive parkour, Dreamer, chase, team battle | ML-Agents, Stable-Baselines3 and a simplified Dreamer | [`unity/README.md`](unity/README.md) |
 
-Os comandos de cada documentação partem da pasta do respectivo projeto.
+The two projects are independent: each has its own code, dependencies and
+documentation, and the commands in each document are relative to its folder.
 
-## Como baixar
+## Getting the code
 
 ```bash
-git clone https://github.com/PedroM2626/mario64-RL.git
+git clone https://github.com/PedroM2626/libsm64-rl-godot-unity.git
 ```
 
-O clone tem pouco mais de 300 MB, em boa parte resultados de treino do projeto
-Unity que estão no histórico.
+The clone is a little over 300 MB, much of it training results of the Unity
+project that are in the history.
 
-Só o projeto Godot usa submódulos, necessários apenas para compilar a extensão
-(ver [`godot/README.md`](godot/README.md#9-export-docker-e-ci)):
+Only the Godot project uses submodules, and only to compile its extension (see
+[`godot/README.md`](godot/README.md#9-export-and-ci)):
 
 ```bash
 git submodule update --init
@@ -29,34 +34,36 @@ git submodule update --init
 
 ## ROM
 
-Os dois projetos precisam da ROM americana do Super Mario 64, que **não**
-acompanha o repositório. É o mesmo arquivo para ambos (SHA-256
-`17ce077343c6133f8c9f2d6d6d9a4ab62c8cd2aa57c40aea1f490b4c8bb21d91`). Coloque uma
-cópia chamada `baserom.us.z64` em `godot/` e outra em `unity/`.
+Both projects need the USA ROM of Super Mario 64, which is **not** included. It is
+the same file for both (SHA-256
+`17ce077343c6133f8c9f2d6d6d9a4ab62c8cd2aa57c40aea1f490b4c8bb21d91`). Put a copy
+named `baserom.us.z64` in `godot/` and another in `unity/`.
 
 ## Python
 
-Use um ambiente virtual para cada projeto, porque as dependências são diferentes:
-Python 3.11 no Godot e 3.9 (ou 3.8) no Unity.
+Use one virtual environment per project, because the dependencies differ: Python
+3.11 for Godot and 3.8 or 3.9 for Unity.
 
-## Histórico
+## History
 
-Este repositório junta `mario64-RL-godot` (em `godot/`) e `mario64-RL-unity` (em
-`unity/`) com `git subtree`, sem squash: os commits dos dois estão aqui.
+This repository was formerly named `mario64-RL`. It joins `mario64-RL-godot` (in
+`godot/`) and `mario64-RL-unity` (in `unity/`) with `git subtree`, without
+squashing, so the commits of both are here.
 
-Nos commits anteriores à junção os caminhos não têm o prefixo da pasta, então
-`git log -- godot/arquivo` não os mostra. Para ver esse histórico, parta do último
-commit de cada projeto e use o caminho antigo:
+Commits older than the merge have no folder prefix in their paths, so
+`git log -- godot/<file>` does not show them. To see that history, start from the
+last commit of each project and use the old path:
 
 ```bash
-git log 5c86268 -- rl_parkour/mario_agent.gd             # Godot
+git log 5c86268 -- rl_parkour/mario_agent.gd                  # Godot
 git log 25d855b -- Assets/ParkourRL/Scripts/MarioRLAgent.cs   # Unity
 ```
 
-## Créditos e licenças
+## Credits and licenses
 
-- **Godot:** construído sobre o
-  [libsm64-godot](https://github.com/Brawmario/libsm64-godot), de Brawmario.
-  Licença em [`godot/LICENSE`](godot/LICENSE).
-- **Unity:** usa o [libsm64-unity](https://github.com/libsm64/libsm64-unity).
-  Licença em [`unity/LICENSE`](unity/LICENSE).
+- **Godot:** built on [libsm64-godot](https://github.com/Brawmario/libsm64-godot)
+  by Brawmario. License in [`godot/LICENSE`](godot/LICENSE).
+- **Unity:** uses [libsm64-unity](https://github.com/libsm64/libsm64-unity).
+  License in [`unity/LICENSE`](unity/LICENSE).
+- **Super Mario 64** is property of Nintendo. This project is not affiliated with
+  or endorsed by Nintendo.

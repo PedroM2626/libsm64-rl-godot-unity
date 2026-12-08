@@ -1146,7 +1146,6 @@ MonoBehaviour:
   - {fileID: 200000071}
   - {fileID: 300000071}
   goal: {fileID: 100000081}
-  marioCount: 3
 --- !u!1 &200000070
 GameObject:
   m_ObjectHideFlags: 0

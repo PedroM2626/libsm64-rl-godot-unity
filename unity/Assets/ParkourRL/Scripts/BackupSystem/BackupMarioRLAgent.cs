@@ -1,12 +1,15 @@
 using UnityEngine;
 using LibSM64;
-using Unity.MLAgents;
 using Unity.MLAgents.Sensors;
 using Unity.MLAgents.Actuators;
 
 namespace ParkourRL.BackupSystem
 {
-    public class BackupMarioRLAgent : Agent
+    /// <summary>
+    /// The first version of the parkour agent, kept for comparison (scene
+    /// ParkourTraining_OldSystem, behavior MarioParkour_Old).
+    /// </summary>
+    public class BackupMarioRLAgent : MarioAgent
     {
         [Header("Mario Components")]
         [SerializeField] private SM64Mario marioComponent;
@@ -19,12 +22,6 @@ namespace ParkourRL.BackupSystem
         [Header("Observations")]
         [SerializeField] private int raycastCount = 8;
         [SerializeField] private float raycastDistance = 10f;
-
-        [HideInInspector] public Vector2 joystickInput;
-        [HideInInspector] public bool jumpPressed;
-        [HideInInspector] public bool kickPressed;
-        [HideInInspector] public bool stompPressed;
-        [HideInInspector] public Vector3 cameraLookDirection;
 
         private Vector3 startPosition;
         private Vector3 previousPosition;
@@ -47,11 +44,7 @@ namespace ParkourRL.BackupSystem
         public override void Initialize()
         {
             base.Initialize();
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
-            cameraLookDirection = Vector3.forward;
+            ResetInputs();
         }
 
         public override void OnEpisodeBegin()
@@ -65,10 +58,7 @@ namespace ParkourRL.BackupSystem
                 transform.position = startPosition;
             }
 
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
+            ResetInputs();
 
             initialDistanceToGoal = GetDistanceToGoal();
             previousDistanceToGoal = initialDistanceToGoal;
@@ -86,10 +76,11 @@ namespace ParkourRL.BackupSystem
             }
 
             Vector3 position = transform.position;
+            Vector3 localPosition = position - (environment != null ? environment.transform.position : Vector3.zero);
 
-            sensor.AddObservation(position.x / 25f);
-            sensor.AddObservation(position.y / 10f);
-            sensor.AddObservation(position.z / 25f);
+            sensor.AddObservation(localPosition.x / 25f);
+            sensor.AddObservation(localPosition.y / 10f);
+            sensor.AddObservation(localPosition.z / 25f);
 
             if (targetGoal != null)
             {
@@ -157,12 +148,7 @@ namespace ParkourRL.BackupSystem
             stompPressed = false;
 
             if (targetGoal != null)
-            {
-                cameraLookDirection = (targetGoal.position - transform.position).normalized;
-                cameraLookDirection.y = 0;
-                if (cameraLookDirection.sqrMagnitude < 0.01f)
-                    cameraLookDirection = Vector3.forward;
-            }
+                LookTowards(targetGoal.position);
 
             episodeTime += Time.fixedDeltaTime;
             Vector3 currentPos = transform.position;
@@ -170,11 +156,8 @@ namespace ParkourRL.BackupSystem
 
             AddReward(-0.01f);
 
-            float distanceDelta = previousDistanceToGoal - currentDistance;
-            if (distanceDelta > 0.01f)
-            {
-                AddReward(distanceDelta * 1.0f);
-            }
+            // Symmetric, so walking back and forth cannot accumulate reward.
+            AddReward(previousDistanceToGoal - currentDistance);
 
             if (currentDistance < bestDistanceToGoal - 2.0f)
             {
@@ -184,6 +167,19 @@ namespace ParkourRL.BackupSystem
 
             previousDistanceToGoal = currentDistance;
             previousPosition = currentPos;
+
+            // libsm64 Marios have no collider, so checkpoints and goal are polled.
+            if (environment != null && environment.TryActivateCheckpoint(currentPos))
+            {
+                AddReward(5f);
+            }
+
+            if (GoalArea.Contains(targetGoal, currentPos))
+            {
+                AddReward(50f);
+                EndEpisode();
+                return;
+            }
 
             if (currentPos.y < startPosition.y - 3.0f)
             {
@@ -209,25 +205,6 @@ namespace ParkourRL.BackupSystem
             Vector3 a = transform.position;
             Vector3 b = targetGoal.position;
             return Vector3.Distance(new Vector3(a.x, 0, a.z), new Vector3(b.x, 0, b.z));
-        }
-
-        void OnTriggerEnter(Collider other)
-        {
-            if (other.CompareTag("Goal"))
-            {
-                AddReward(50f);
-                EndEpisode();
-            }
-            else if (other.CompareTag("Checkpoint"))
-            {
-                BackupCheckpoint checkpoint = other.GetComponent<BackupCheckpoint>();
-                if (checkpoint != null && !checkpoint.IsActivated)
-                {
-                    checkpoint.Activate();
-                    AddReward(5f);
-                    environment?.SetCheckpoint(checkpoint.transform.position);
-                }
-            }
         }
 
         public void SetEnvironment(BackupParkourEnvironment env)

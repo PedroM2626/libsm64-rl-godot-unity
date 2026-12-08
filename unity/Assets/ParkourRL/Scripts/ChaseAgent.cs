@@ -1,5 +1,4 @@
 using UnityEngine;
-using Unity.MLAgents;
 using Unity.MLAgents.Sensors;
 using Unity.MLAgents.Actuators;
 using Unity.MLAgents.Policies;
@@ -13,14 +12,14 @@ namespace ParkourRL
     }
 
     /// <summary>
-    /// Agente para treino descentralizado 1v1: perseguidor vs fugitivo.
-    /// NOTE: usa 5 acoes CONTINUAS por design (SAC-only): [joyX, joyY, jump, kick, stomp]
-    /// com threshold 0.5 para os botoes. Diferente dos modos Parkour/Competitive/Team
-    /// que usam 2 continuous + 3 discrete branches. Nao unificar sem retreinar
-    /// os checkpoints em results/chase_sac*.
-    /// Obs fixa: 31-dim (requer RaycastCount=8).
+    /// Agent for decentralized 1v1 training: pursuer vs fugitive.
+    /// NOTE: uses 5 CONTINUOUS actions by design (SAC): [joyX, joyY, jump, kick, stomp],
+    /// with a 0.5 threshold for the buttons. The parkour, competitive and team modes use
+    /// 2 continuous actions plus discrete branches instead. Do not unify them without
+    /// retraining the chase checkpoints.
+    /// Fixed 31-dim observation (requires RaycastCount = 8).
     /// </summary>
-    public class ChaseAgent : Agent
+    public class ChaseAgent : MarioAgent
     {
         private const int ContinuousActionSize = 5;
         private const float CombatCooldown = 0.3f;
@@ -34,17 +33,12 @@ namespace ParkourRL
 
         [Header("Observations")]
         // Fixed at 8 so total obs is always 31: 3 pos + 3 vel + 1 grounded
-        // + 7 opponent + 1 time + 16 raycasts (8x2). Do NOT leave at 0 —
+        // + 7 opponent + 1 time + 16 raycasts (8x2). Do NOT leave at 0:
         // that silently drops to 15 obs and breaks the SAC config.
         [SerializeField] private int raycastCount = 8;
         public int RaycastCount => raycastCount;
         [SerializeField] private float raycastDistance = 10f;
 
-        [HideInInspector] public Vector2 joystickInput;
-        [HideInInspector] public bool jumpPressed;
-        [HideInInspector] public bool kickPressed;
-        [HideInInspector] public bool stompPressed;
-        [HideInInspector] public Vector3 cameraLookDirection;
         [HideInInspector] public bool lastKickPressed;
         [HideInInspector] public bool lastStompPressed;
         [HideInInspector] public bool attackExecutedThisFrame;
@@ -60,16 +54,13 @@ namespace ParkourRL
         {
             base.Initialize();
             EnsureBehaviorParameters();
-            ResetInputs();
+            ResetControls();
             previousPosition = transform.position;
         }
 
         public override void OnEpisodeBegin()
         {
-            ResetInputs();
-            episodeTime = 0f;
-            previousPosition = transform.position;
-            previousOpponentDistance = GetOpponentDistance();
+            ResetForNewEpisode();
         }
 
         public override void CollectObservations(VectorSensor sensor)
@@ -79,12 +70,12 @@ namespace ParkourRL
             Vector3 envOffset = chaseEnvironment != null ? chaseEnvironment.transform.position : Vector3.zero;
             Vector3 localPos = position - envOffset;
 
-            // [3] Position local
+            // [3] Local position
             sensor.AddObservation(localPos.x / 50f);
             sensor.AddObservation(localPos.y / 10f);
             sensor.AddObservation(localPos.z / 50f);
 
-            // [3] Velocidade local
+            // [3] Local velocity
             Vector3 velocity = (position - previousPosition) / Mathf.Max(Time.fixedDeltaTime, 0.001f);
             sensor.AddObservation(Mathf.Clamp(velocity.x / 10f, -1f, 1f));
             sensor.AddObservation(Mathf.Clamp(velocity.y / 10f, -1f, 1f));
@@ -94,7 +85,7 @@ namespace ParkourRL
             bool isGrounded = Physics.RaycastNonAlloc(position + Vector3.up * 0.1f, Vector3.down, raycastHitsCache, 0.5f) > 0;
             sensor.AddObservation(isGrounded ? 1f : 0f);
 
-            // [3 + 1 + 3] Info do oponente
+            // [3 + 1 + 3] Opponent information
             if (opponent != null && opponent.gameObject.activeInHierarchy)
             {
                 Vector3 toOpponent = opponent.transform.position - position;
@@ -161,15 +152,9 @@ namespace ParkourRL
             attackExecutedThisFrame = lastKickPressed || lastStompPressed;
 
             if (opponent != null)
-            {
-                Vector3 toOpponent = opponent.transform.position - transform.position;
-                toOpponent.y = 0f;
-                cameraLookDirection = toOpponent.sqrMagnitude > 0.001f ? toOpponent.normalized : Vector3.forward;
-            }
+                LookTowards(opponent.transform.position);
             else
-            {
                 cameraLookDirection = Vector3.forward;
-            }
 
             episodeTime += Time.fixedDeltaTime;
 
@@ -213,8 +198,8 @@ namespace ParkourRL
             continuousActions[0] = Input.GetAxis("Horizontal");
             continuousActions[1] = Input.GetAxis("Vertical");
             continuousActions[2] = Input.GetButton("Jump") ? 1f : 0f;
-            continuousActions[3] = Input.GetMouseButton(0) ? 1f : 0f;      // soco/chute (B)
-            continuousActions[4] = Input.GetKey(KeyCode.LeftShift) ? 1f : 0f; // rasteira/stomp (Z)
+            continuousActions[3] = Input.GetMouseButton(0) ? 1f : 0f;      // punch/kick (B)
+            continuousActions[4] = Input.GetKey(KeyCode.LeftShift) ? 1f : 0f; // crouch/stomp (Z)
         }
 
         public void OnSuccessfulHit(float reward)
@@ -224,7 +209,7 @@ namespace ParkourRL
 
         public void ResetForNewEpisode()
         {
-            ResetInputs();
+            ResetControls();
             episodeTime = 0f;
             previousPosition = transform.position;
             previousOpponentDistance = GetOpponentDistance();
@@ -237,16 +222,12 @@ namespace ParkourRL
             return Vector3.Distance(transform.position, opponent.transform.position);
         }
 
-        private void ResetInputs()
+        private void ResetControls()
         {
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
+            ResetInputs();
             lastKickPressed = false;
             lastStompPressed = false;
             attackExecutedThisFrame = false;
-            cameraLookDirection = Vector3.forward;
             lastKickTime = 0f;
             lastStompTime = 0f;
         }

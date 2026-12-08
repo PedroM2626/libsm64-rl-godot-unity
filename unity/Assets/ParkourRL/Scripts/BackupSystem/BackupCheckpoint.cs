@@ -10,24 +10,18 @@ namespace ParkourRL.BackupSystem
         [SerializeField] private float activationRadius = 1f;
 
         private Renderer checkpointRenderer;
-        private Collider checkpointCollider;
 
         public bool IsActivated => activated;
 
         void Awake()
         {
             checkpointRenderer = GetComponent<Renderer>();
-            checkpointCollider = GetComponent<Collider>();
-
-            if (checkpointCollider == null)
-            {
-                SphereCollider sphere = gameObject.AddComponent<SphereCollider>();
-                sphere.isTrigger = true;
-                sphere.radius = activationRadius;
-                checkpointCollider = sphere;
-            }
-
             UpdateVisual();
+        }
+
+        public bool IsReachedFrom(Vector3 position)
+        {
+            return Vector3.Distance(position, transform.position) <= activationRadius;
         }
 
         public void Activate()

@@ -1,4 +1,4 @@
-"""Compare PPO benchmark runs (CSVITLE).
+"""Compare PPO benchmark runs from their CSV files.
 
 Reads benchmarks/runs/<run>/*_seed<S>.csv files (written by every runner) and
 prints a per-framework summary + saves a reward-curve plot (matplotlib).
@@ -72,6 +72,7 @@ def main(argv=None):
             import matplotlib
             matplotlib.use("Agg")
             import matplotlib.pyplot as plt
+            import numpy as np
         except ImportError:
             print("[!] matplotlib not installed — table only.")
             return 0
@@ -79,17 +80,21 @@ def main(argv=None):
         for fw, runs in sorted(series.items()):
             # X = transitions (cumulative budget unit); aligns per-episode rows
             # with TB summary points (mlagents) on the same axis.
-            for seed, trans, rew in runs:
-                plt.plot(trans, moving_avg(rew, args.window), alpha=0.35,
-                         label=f"{fw} s{seed}" if len(runs) == 1 else None)
-            min_len = min(len(r) for _, _, r in runs)
-            mean_curve = [sum(r[i] for _, _, r in runs) / len(runs) for i in range(min_len)]
-            min_x = min(t[:min_len] for _, t, _ in runs)
-            plt.plot(min_x, moving_avg(mean_curve, args.window),
-                     linewidth=2.5, label=f"{fw} mean({len(runs)})")
+            curves = [(trans, moving_avg(rew, args.window)) for _, trans, rew in runs]
+            if len(curves) == 1:
+                plt.plot(*curves[0], linewidth=2.0, label=f"{fw} s{runs[0][0]}")
+                continue
+            for trans, curve in curves:
+                plt.plot(trans, curve, alpha=0.35)
+            # Seeds finish their episodes at different times: average them on a common grid.
+            start = max(trans[0] for trans, _ in curves)
+            end = min(trans[-1] for trans, _ in curves)
+            grid = np.linspace(start, end, 500)
+            mean_curve = np.mean([np.interp(grid, trans, curve) for trans, curve in curves], axis=0)
+            plt.plot(grid, mean_curve, linewidth=2.5, label=f"{fw} mean({len(runs)})")
         plt.xlabel("transitions (agent-steps, budget unit)")
         plt.ylabel(f"reward (moving avg w={args.window})")
-        plt.title("PPO benchmark: ML-Agents vs SB3 vs RLlib vs CleanRL-real (seed 0, 3M transitions)")
+        plt.title("PPO benchmark")
         plt.legend()
         plt.tight_layout()
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)

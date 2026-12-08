@@ -31,7 +31,8 @@ behaviors:
       curiosity:
         gamma: 0.99
         strength: 0.01
-        encoding_size: 128
+        network_settings:
+          hidden_units: 128
         learning_rate: 0.0003
 
     checkpoint_interval: 200000
@@ -65,7 +66,8 @@ behaviors:
       curiosity:
         gamma: 0.99
         strength: 0.01
-        encoding_size: 128
+        network_settings:
+          hidden_units: 128
         learning_rate: 0.0003
     checkpoint_interval: 200000
     max_steps: 10000000

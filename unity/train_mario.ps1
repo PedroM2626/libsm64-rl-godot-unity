@@ -1,27 +1,26 @@
-# PowerShell script to train Mario
-# Run this script in PowerShell
+# Trains with ML-Agents (by default PPO on the ParkourTraining scene).
+#
+#   .\train_mario.ps1                  then press Play in the Unity Editor when asked
+#   .\train_mario.ps1 -Env Builds\Parkour\ParkourTraining.exe -NoGraphics
+#   .\train_mario.ps1 -Resume          continue the run, or -Force to overwrite it
+param(
+    [string]$Config = "Assets/ParkourRL/Config/mario_parkour.yaml",
+    [string]$RunId = "mario_parkour_v1",
+    [Alias("Env")][string]$EnvPath,
+    [switch]$NoGraphics,
+    [switch]$Resume,
+    [switch]$Force
+)
 
-$projectPath = "c:\Users\pedro\Downloads\libsm64-unity-dev-master"
-Set-Location $projectPath
+Set-Location $PSScriptRoot
+$python = Join-Path $PSScriptRoot "venv_mlagents\Scripts\python.exe"
+if (-not (Test-Path $python)) { $python = "python" }
 
-# Set environment variables to work around incompatibilities
-$env:PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION = "python"
+$trainArgs = @($Config, "--run-id", $RunId)
+if ($EnvPath) { $trainArgs += @("--env", $EnvPath) }
+if ($NoGraphics) { $trainArgs += "--no-graphics" }
+if ($Resume) { $trainArgs += "--resume" }
+if ($Force) { $trainArgs += "--force" }
 
-# Path to mlagents-learn
-$mlagentsPath = "C:\Users\pedro\AppData\Roaming\Python\Python314\Scripts\mlagents-learn.exe"
-
-Write-Host "======================================" -ForegroundColor Green
-Write-Host "  Starting Mario RL Training" -ForegroundColor Green
-Write-Host "======================================" -ForegroundColor Green
-Write-Host ""
-Write-Host "Project: $projectPath" -ForegroundColor Cyan
-Write-Host "Config: Assets/ParkourRL/Config/mario_parkour.yaml" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "Make sure that:" -ForegroundColor Yellow
-Write-Host "1. The Unity Editor is open with the ParkourTraining.unity scene" -ForegroundColor Yellow
-Write-Host "2. The scene is in Play mode" -ForegroundColor Yellow
-Write-Host ""
-Write-Host "Press ENTER to start training..." -ForegroundColor Magenta
-Read-Host
-
-& $mlagentsPath Assets/ParkourRL/Config/mario_parkour.yaml --run-id=mario_parkour_v1 --force
+& $python -m mlagents.trainers.learn @trainArgs
+exit $LASTEXITCODE

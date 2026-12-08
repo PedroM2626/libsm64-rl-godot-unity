@@ -11,19 +11,23 @@ Design (fairness):
   printed here are supplementary; the Unity CSV is the verdict.
 
 Policy loaders (all deterministic):
-- sb3:      PPO/SAC/DQN .zip, predict(deterministic=True)
+- sb3:      PPO .zip, predict(deterministic=True)
 - cleanrl:  .pt into the VENDORED CleanRL Agent, actor_mean (their deterministic path)
-- rllib:    Tuner checkpoint dir, shared policy compute_single_action(explore=False)
+- rllib:    Tuner checkpoint dir, compute_single_action(explore=False)
 - mlagents: .onnx via onnxruntime (vector_observation + all-ones action_masks in;
   deterministic_continuous_actions + discrete 0/1 branches out)
 
-Examples:
-  python evaluate.py --framework sb3 --checkpoint benchmarks/runs/one_m/ppo_sb3_seed0.zip --env Builds/EvalBuild/CompetitiveParkourEval.exe --no-graphics --episodes 60 --additional-args -evalObserve 1 -evalEpisodes 60 -evalOut D:/libsm64-unity-master/benchmarks/runs/eval_sb3.csv
-  (--additional-args MUST be last; everything after it goes to Unity verbatim.)
+A Unity player (--env) or a running Editor is required.
+
+Example:
+  python evaluate.py --framework sb3 --checkpoint benchmarks/runs/one_m/ppo_sb3_seed0.zip --env Builds/EvalBuild/CompetitiveParkourEval.exe --no-graphics --episodes 60 --additional-args -evalObserve 1 -evalEpisodes 60 -evalOut eval_sb3.csv
+  (--additional-args MUST be last; everything after it goes to Unity verbatim. A relative
+  -evalOut path is resolved against the player's working directory.)
 """
 import argparse
 import os
 import sys
+from collections import defaultdict
 
 import numpy as np
 
@@ -65,19 +69,19 @@ class CleanRLPolicy:
 
 class RLLibPolicy:
     def __init__(self, checkpoint):
-        from ray.rllib.algorithms.ppo import PPO as PPOAlgo
+        from ray.rllib.policy.policy import Policy
 
-        algo = PPOAlgo.from_checkpoint(checkpoint)
-        self.policy = algo.get_policy("shared")
+        # Load only the policy: restoring the whole algorithm would launch the training env.
+        self.policy = Policy.from_checkpoint(os.path.join(checkpoint, "policies", "default_policy"))
 
     def __call__(self, obs):
-        # Deterministic (explore=False) single action from the shared policy.
+        # Deterministic (explore=False) single action.
         return np.asarray(
             self.policy.compute_single_action(obs, explore=False)[0],
             dtype=np.float32).flatten()
 
 
-class MLAagentsPolicy:
+class MLAgentsPolicy:
     def __init__(self, checkpoint):
         import onnxruntime as rt
 
@@ -109,7 +113,7 @@ class MLAagentsPolicy:
 
 def load_policy(framework, checkpoint):
     makers = {"sb3": SB3Policy, "cleanrl": CleanRLPolicy,
-              "rllib": RLLibPolicy, "mlagents": MLAagentsPolicy}
+              "rllib": RLLibPolicy, "mlagents": MLAgentsPolicy}
     print(f"[*] Loading {framework} policy from {checkpoint}", flush=True)
     return makers[framework](checkpoint)
 
@@ -159,16 +163,20 @@ def main(argv=None):
                            no_graphics=args.no_graphics, timeout_wait=args.timeout,
                            additional_args=args.additional_args or None)
     env.reset()
-    behaviors = list(env.behavior_specs.keys())
-    print(f"[*] Driving (shared {args.framework} policy): {behaviors}", flush=True)
 
     rewards, lengths = [], []
-    ep_reward = {b: 0.0 for b in behaviors}
-    ep_len = {b: 0 for b in behaviors}
+    ep_reward = defaultdict(float)
+    ep_len = defaultdict(int)
+    seen = set()
     done_eps = 0
     try:
         while done_eps < args.episodes:
             send = {}
+            # Read every step: the scene spawns its Marios shortly after loading.
+            behaviors = list(env.behavior_specs.keys())
+            if set(behaviors) - seen:
+                seen.update(behaviors)
+                print(f"[*] Driving (shared {args.framework} policy): {sorted(seen)}", flush=True)
             for b in behaviors:
                 dec, term = env.get_steps(b)
                 for i in range(len(term)):

@@ -11,7 +11,7 @@ namespace ParkourRL
         [Header("Mario Setup")]
         [SerializeField] private GameObject marioPrefab;
         [SerializeField] private Material marioMaterial;
-        [Tooltip("Uses a base model for warm-starting Mario in BehaviorParameters.")]
+        [Tooltip("Assigns a model to BehaviorParameters, used for inference when no trainer is connected. To warm start training, use mlagents-learn --initialize-from.")]
         [SerializeField] private bool useWarmStartModel = true;
         [SerializeField] private NNModel warmStartModel;
         [Tooltip("Asset path to auto-load the model in the editor when the field above is empty.")]
@@ -44,7 +44,7 @@ namespace ParkourRL
         [SerializeField] private float platformRandomizationRange = 0.5f;
         [Tooltip("Manual range used when the curriculum is off.")]
         [SerializeField] private float manualPlatformRandomizationRange = 0.15f;
-        [Tooltip("Randomization only activates when the curriculum lesson reaches this value. Increased to 10 to keep lessons 0-4 fixed.")]
+        [Tooltip("Randomization only activates when the curriculum lesson reaches this value.")]
         [SerializeField] private int randomizationStartsAtLesson = 10;
         [Tooltip("Lesson at which randomization reaches the configured maximum value.")]
         [SerializeField] private int randomizationMaxesAtLesson = 4;
@@ -92,8 +92,6 @@ namespace ParkourRL
             public Transform goalTransform;
             public ParkourEnvironment envScript;
         }
-
-        private bool justSpawned = false;
 
         void Awake()
         {
@@ -212,7 +210,6 @@ namespace ParkourRL
 
             // STEP 3: Now reload terrain in SM64 with ALL platforms
             SM64Context.RefreshStaticTerrain();
-            LogTerrainInfo();
 
             // STEP 4: Apply curriculum selection before the first spawn
             UpdateSpawnSelectionFromCurriculum();
@@ -247,38 +244,9 @@ namespace ParkourRL
                         fixed_count++;
                     }
                 }
-                
-                Debug.Log($"[ParkourEnv] Terreno '{terrain.gameObject.name}' pos={terrain.transform.position} scale={terrain.transform.lossyScale} MC={(mc != null)}");
             }
             
             Debug.Log($"[ParkourEnv] {terrains.Length} platforms verified, {fixed_count} MeshColliders added");
-        }
-
-        /// <summary>
-        /// Diagnostic log to check how many surfaces SM64 loaded
-        /// </summary>
-        private void LogTerrainInfo()
-        {
-            SM64StaticTerrain[] terrains = FindObjectsOfType<SM64StaticTerrain>();
-            Debug.Log($"[ParkourEnv] === SM64 TERRAIN DIAGNOSTICS ===");
-            Debug.Log($"[ParkourEnv] Total SM64StaticTerrain platforms: {terrains.Length}");
-            
-            foreach (var t in terrains)
-            {
-                MeshCollider mc = t.GetComponent<MeshCollider>();
-                bool hasMC = mc != null;
-                bool hasMesh = hasMC && mc.sharedMesh != null;
-                int triCount = hasMesh ? mc.sharedMesh.triangles.Length / 3 : 0;
-                
-                Debug.Log($"  [{t.gameObject.name}] Pos={t.transform.position}, " +
-                          $"Scale={t.transform.lossyScale}, " +
-                          $"MeshCollider={hasMC}, Mesh={hasMesh}, Tris={triCount}");
-            }
-            
-            // Use public SM64Context method to count surfaces
-            int surfaceCount = SM64Context.GetStaticSurfaceCount();
-            Debug.Log($"[ParkourEnv] Total SM64 surfaces loaded: {surfaceCount}");
-            Debug.Log($"[ParkourEnv] === END DIAGNOSTICS ===");
         }
 
         private void SpawnParallelEnvironments()
@@ -363,7 +331,9 @@ namespace ParkourRL
                 GameObject envControllerObj = new GameObject($"ParkourController_Env{i}");
                 envControllerObj.transform.position = offset;
                 envControllerObj.transform.parent = envRoot.transform;
-                
+                // Inactive until configured, so that Awake runs with the copied settings.
+                envControllerObj.SetActive(false);
+
                 ParkourEnvironment envScript = envControllerObj.AddComponent<ParkourEnvironment>();
                 envScript.parallelEnvironments = 0; // Prevents recursion
                 envScript.goal = goalClone != null ? goalClone.transform : null;
@@ -387,9 +357,11 @@ namespace ParkourRL
                 envScript.manualSpawnPointIndex = Mathf.Clamp(this.manualSpawnPointIndex, 0, clonedSpawnPoints.Count - 1);
                 envScript.diversifyEachEnvironment = this.diversifyEachEnvironment;
                 envScript.perEnvironmentVariationRange = this.perEnvironmentVariationRange;
-                
-                // Forces re-initialization of original positions AFTER values (goal, spawn) have been copied!
-                envScript.InitializeOriginalPositions();
+                envScript.fullMapSpawnVariationRange = this.fullMapSpawnVariationRange;
+                envScript.useWinRateCycle = this.useWinRateCycle;
+                envScript.winRateWindowSize = this.winRateWindowSize;
+                envScript.winRateThreshold = this.winRateThreshold;
+                envControllerObj.SetActive(true);
                 
                 parallelInstances.Add(new ParallelEnvInstance
                 {
@@ -438,11 +410,7 @@ namespace ParkourRL
 
             ApplyPerEnvironmentOffsets();
 
-            if (!justSpawned)
-            {
-                RespawnMario();
-            }
-            justSpawned = false;
+            RespawnMario();
         }
 
         public Vector3 GetCurrentSpawnPoint()
@@ -531,26 +499,28 @@ namespace ParkourRL
 
         private void UpdateSpawnSelectionFromCurriculum()
         {
-            // With win-rate cycle, the spawn point is controlled by ReportEpisodeResult (lesson advancement)
-            // But we still apply clamping to ensure it doesn't go out of bounds
-            if (useWinRateCycle)
+            if (spawnPoints == null || spawnPoints.Count == 0)
+                return;
+
+            int last = spawnPoints.Count - 1;
+
+            // With the win-rate cycle, ReportEpisodeResult moves the spawn point.
+            if (useWinRateCycle || !useCurriculumLessonForSpawn)
             {
-                selectedSpawnPointIndex = Mathf.Clamp(selectedSpawnPointIndex, 0, spawnPoints.Count - 1);
+                selectedSpawnPointIndex = Mathf.Clamp(selectedSpawnPointIndex, 0, last);
                 return;
             }
 
-            // SIMPLIFIED CURRICULUM MODE: Always use the LAST spawn point (full map unlocked)
-            // This makes the agent train directly on the full course
-            if (useCurriculumLessonForSpawn && spawnPoints != null && spawnPoints.Count > 0)
+            // One spawn point per lesson. Without a curriculum (no trainer, or no parameter in
+            // the configuration) the hardest one, the full course, is used.
+            float lesson = GetCurriculumLessonValue();
+            int step = lesson < 0f ? last : Mathf.Clamp(Mathf.RoundToInt(lesson), 0, last);
+            int index = lessonZeroUsesFirstSpawnPoint ? step : last - step;
+
+            if (index != selectedSpawnPointIndex)
             {
-                // Go directly to the last spawn point (longest/hardest course)
-                int lastIndex = spawnPoints.Count - 1;
-                if (selectedSpawnPointIndex != lastIndex)
-                {
-                    selectedSpawnPointIndex = lastIndex;
-                    Debug.Log($"[ParkourEnv] Curriculum Mode: Using last spawn point [{selectedSpawnPointIndex}] - Full map unlocked");
-                }
-                return;
+                selectedSpawnPointIndex = index;
+                Debug.Log($"[ParkourEnv] Curriculum lesson {lesson}: spawn point [{index}]");
             }
         }
 
@@ -609,9 +579,9 @@ namespace ParkourRL
                 marioPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(marioPath);
                 #endif
                 
-                if (marioPrefab == null)
+                if (marioPrefab == null && marioMaterial == null)
                 {
-                    Debug.LogError("[ParkourEnv] Mario prefab not assigned!");
+                    Debug.LogError("[ParkourEnv] Assign a Mario material or prefab!");
                     return;
                 }
             }
@@ -681,74 +651,16 @@ namespace ParkourRL
                 agent.SetTargetGoal(goal);
                 
             currentMario.SetActive(true);
-            justSpawned = true;
             Debug.Log($"[ParkourEnv] Mario spawned at {spawnPos} | Goal at {(goal != null ? goal.position.ToString() : "null")}");
         }
 
         private void RespawnMario()
         {
-            if (currentMario != null)
-            {
-                Vector3 respawnPosition = currentSpawnPoint + Vector3.up * 2f;
-                SM64Mario sm64Mario = currentMario.GetComponent<SM64Mario>();
-                if (sm64Mario != null)
-                {
-                    currentMario.transform.position = respawnPosition;
-
-                    Rigidbody rb = currentMario.GetComponent<Rigidbody>();
-                    if (rb != null)
-                    {
-                        rb.velocity = Vector3.zero;
-                        rb.angularVelocity = Vector3.zero;
-                    }
-
-                    if (sm64Mario.isActiveAndEnabled)
-                    {
-                        sm64Mario.Teleport(respawnPosition);
-                    }
-                    else
-                    {
-                        currentMario.transform.position = respawnPosition;
-                    }
-                }
-                else
-                {
-                    currentMario.transform.position = respawnPosition;
-                }
-
-                StartCoroutine(ValidateRespawnPosition(respawnPosition));
-            }
-            else
-            {
-                SpawnMario();
-            }
-        }
-
-        private IEnumerator ValidateRespawnPosition(Vector3 expectedPosition)
-        {
-            yield return new WaitForFixedUpdate();
-
+            // Before the first spawn (done by Start) there is nothing to move.
             if (currentMario == null)
-                yield break;
+                return;
 
-            Vector3 marioPos = currentMario.transform.position;
-            float horizontalDistance = Vector3.Distance(
-                new Vector3(marioPos.x, 0f, marioPos.z),
-                new Vector3(expectedPosition.x, 0f, expectedPosition.z)
-            );
-
-            bool invalidRespawn = horizontalDistance > 1.5f || marioPos.y < (expectedPosition.y - 1.0f);
-            if (!invalidRespawn)
-                yield break;
-
-            Debug.LogWarning($"[ParkourEnv] Inconsistent respawn detected. Forcing repositioning. Esperado={expectedPosition} Atual={marioPos}");
-
-            SM64Mario sm64Mario = currentMario.GetComponent<SM64Mario>();
-            currentMario.transform.position = expectedPosition;
-            if (sm64Mario != null && sm64Mario.isActiveAndEnabled)
-            {
-                sm64Mario.Teleport(expectedPosition);
-            }
+            currentMario.GetComponent<SM64Mario>().Teleport(currentSpawnPoint + Vector3.up * 2f);
         }
 
         void OnDrawGizmos()

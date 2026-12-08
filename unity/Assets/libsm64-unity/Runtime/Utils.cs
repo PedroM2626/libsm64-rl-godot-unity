@@ -42,21 +42,21 @@ namespace LibSM64
         {
             var surfaces = new List<Interop.SM64Surface>();
 
-            foreach( var obj in GameObject.FindObjectsOfType<SM64StaticTerrain>())
+            var terrains = GameObject.FindObjectsOfType<SM64StaticTerrain>();
+            foreach( var obj in terrains )
             {
                 var mc = obj.GetComponent<MeshCollider>();
-                
-                // Null-safety: pular plataformas sem MeshCollider
+
                 if (mc == null || mc.sharedMesh == null)
                 {
-                    Debug.LogWarning($"[SM64] '{obj.gameObject.name}' sem MeshCollider - IGNORADA");
+                    Debug.LogWarning($"[SM64] '{obj.gameObject.name}' has no MeshCollider mesh; ignored.");
                     continue;
                 }
 
                 transformAndGetSurfaces( surfaces, mc.sharedMesh, obj.SurfaceType, obj.TerrainType, x => mc.transform.TransformPoint( x ));
             }
 
-            Debug.Log($"[SM64] Superficies carregadas: {surfaces.Count} triangulos de {GameObject.FindObjectsOfType<SM64StaticTerrain>().Length} plataformas");
+            Debug.Log($"[SM64] Loaded {surfaces.Count} triangles from {terrains.Length} static terrains");
             return surfaces.ToArray();
         }
     }

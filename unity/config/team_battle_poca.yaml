@@ -24,7 +24,7 @@ default_settings:
   threaded: true
 
 behaviors:
-  MarioTeamBattle: &team_battle_behavior
+  MarioTeamBattle:
     trainer_type: poca
 
     hyperparameters:
@@ -64,9 +64,6 @@ behaviors:
     summary_freq: 5000
 
     threaded: true
-
-  My Behavior:
-    <<: *team_battle_behavior
 
 engine_settings:
   width: 1280

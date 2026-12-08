@@ -169,14 +169,6 @@ jobs:
           path: ${{ github.workspace }}/godot/addons/libsm64_godot/extension/bin
           merge-multiple: true
 
-      - name: Install wine
-        id: wine_install
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt update
-          sudo apt install -y wine64 wine32
-          echo "WINE_PATH=$(which wine)" >> $GITHUB_OUTPUT
-
       - name: Export demo
         id: demo_export
         uses: firebelley/godot-export@v7.0.0
@@ -186,7 +178,6 @@ jobs:
           relative_project_path: ./godot
           archive_output: true
           cache: true
-          wine_path: ${{ steps.wine_install.outputs.wine_path }}
 
       - name: Upload Windows demo
         uses: actions/upload-artifact@v4
@@ -244,38 +235,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          body: See [CHANGES.md](https://github.com/Brawmario/libsm64-godot/blob/master/CHANGES.md) for details.
+          body: See [CHANGES.md](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/godot/CHANGES.md) for details.
           files: |
             godot/${{ env.release_name }}.zip
             ${{ steps.demo_export.outputs.archive_directory }}/*
-
-      - name: Install Butler
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          curl -L -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
-          7z x butler.zip
-          sudo cp butler /usr/bin
-          sudo chmod +x /usr/bin/butler
-          butler -V
-
-      - name: Butler upload
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-          ITCH_USER: brawmario
-          ITCH_GAME: libsm64-godot-demo
-          WINDOWS_ARCHIVE: ${{ steps.demo_export.outputs.archive_directory }}/${{ github.event.repository.name }}-demo.${{ env.ref_name }}.windows.zip
-          MACOS_ARCHIVE: ${{ steps.demo_export.outputs.archive_directory }}/${{ github.event.repository.name }}-demo.${{ env.ref_name }}.mac.zip
-          LINUX_ARCHIVE: ${{ steps.demo_export.outputs.archive_directory }}/${{ github.event.repository.name }}-demo.${{ env.ref_name }}.linux.zip
-          WEB_ARCHIVE: ${{ steps.demo_export.outputs.archive_directory }}/${{ github.event.repository.name }}-demo.${{ env.ref_name }}.web.zip
-        run: |
-          butler push "${{ env.WINDOWS_ARCHIVE }}" ${{ env.ITCH_USER }}/${{ env.ITCH_GAME }}:windows --userversion ${{ env.ref_name }}
-          butler push "${{ env.MACOS_ARCHIVE }}"   ${{ env.ITCH_USER }}/${{ env.ITCH_GAME }}:mac     --userversion ${{ env.ref_name }}
-          butler push "${{ env.LINUX_ARCHIVE }}"   ${{ env.ITCH_USER }}/${{ env.ITCH_GAME }}:linux   --userversion ${{ env.ref_name }}
-          butler push "${{ env.WEB_ARCHIVE }}"     ${{ env.ITCH_USER }}/${{ env.ITCH_GAME }}:web     --userversion ${{ env.ref_name }}
-
-      - name: Deploy to Github Pages
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: JamesIves/github-pages-deploy-action@v4
-        with:
-          folder: ${{ steps.demo_export.outputs.build_directory }}/Web(PWA)

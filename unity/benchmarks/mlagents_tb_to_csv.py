@@ -1,9 +1,9 @@
 """Convert ML-Agents TensorBoard curves to the benchmark's per-row CSV format.
 
 ML-Agents logs summaries (not per-episode rows): we extract
-  Environment/Cumulative Reward  -> reward column (running mean over episodes)
-  Environment/Episode Length     -> length column (nearest-step aligned)
-one row per summary point, behavior=MarioParkourPPO (the PPO slot).
+  Environment/Cumulative Reward  -> reward column (mean over the summary window)
+one row per summary point, behavior=MarioParkourPPO (the PPO slot). The length column
+is the number of transitions in the window, not an episode length.
 
 This is a SMOOTHED curve (summary_freq=2000 steps), so compare it against the
 moving-average curves of the other frameworks, not raw per-episode points.
@@ -21,9 +21,13 @@ def extract(run_dir, behavior="MarioParkourPPO", out_csv=None, summary_freq=2000
     files = sorted(glob.glob(pattern))
     if not files:
         raise FileNotFoundError(f"No TB events for {behavior} in {run_dir}")
-    acc = EventAccumulator(files[0], size_guidance={"scalars": 0})
-    acc.Reload()
-    rewards = {s.step: s.value for s in acc.Scalars("Environment/Cumulative Reward")}
+    # A resumed run has one event file per session; later files win on repeated steps.
+    rewards = {}
+    for path in files:
+        acc = EventAccumulator(path, size_guidance={"scalars": 0})
+        acc.Reload()
+        if "Environment/Cumulative Reward" in acc.Tags()["scalars"]:
+            rewards.update({s.step: s.value for s in acc.Scalars("Environment/Cumulative Reward")})
     steps = sorted(rewards)
     rows = []
     # NOTE: each TB row summarizes a summary_freq window, NOT one episode.

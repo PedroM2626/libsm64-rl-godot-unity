@@ -23,7 +23,10 @@ config:
     vf_share_layers: false
     fcnet_hiddens: [256, 256]
     fcnet_activation: relu
-    free_log_std: true
+    # Must stay false: the action space is a tuple of five values, which RLlib splits
+    # into (mean, log_std) pairs. With free_log_std, button_b and button_z would get
+    # constant means that ignore the observation.
+    free_log_std: false
     
   observation_filter: MeanStdFilter
     

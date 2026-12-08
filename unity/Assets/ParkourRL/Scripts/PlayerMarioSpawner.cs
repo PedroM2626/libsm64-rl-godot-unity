@@ -4,9 +4,9 @@ using LibSM64;
 namespace ParkourRL
 {
     /// <summary>
-    /// Spawna um Mario controlavel pelo teclado para testar manualmente o nivel.
-    /// Adicione este script a um GameObject vazio na cena ParkourTraining.
-    /// WASD/Setas = mover, Espaco = pular.
+    /// Spawns a keyboard-controlled Mario to try a level by hand.
+    /// Add this script to an empty GameObject of a training scene.
+    /// WASD/arrows = move, Space = jump, left mouse = punch, left Shift = crouch/stomp.
     /// </summary>
     public class PlayerMarioSpawner : MonoBehaviour
     {
@@ -18,13 +18,13 @@ namespace ParkourRL
 
         void Start()
         {
-            // Esperar meio segundo para tudo inicializar
+            // Give the scene half a second or so to initialize
             Invoke(nameof(SpawnPlayerMario), 0.8f);
         }
 
         void SpawnPlayerMario()
         {
-            // Carregar material do prefab se nao atribuido
+            // Take the material from the prefab if none is assigned
             if (marioMaterial == null)
             {
                 #if UNITY_EDITOR
@@ -43,19 +43,19 @@ namespace ParkourRL
                 #endif
             }
 
-            // Criar camera que segue o Mario
+            // Follow camera
             GameObject camObj = new GameObject("PlayerMarioCamera");
             playerCam = camObj.AddComponent<Camera>();
-            playerCam.tag = "Untagged"; // Nao marcar como MainCamera
+            playerCam.tag = "Untagged"; // not the main camera
             camObj.transform.position = spawnPosition + new Vector3(0, 5, -8);
             camObj.transform.LookAt(spawnPosition);
 
-            // Criar Mario
+            // Mario
             playerMario = new GameObject("PlayerMario_DEBUG");
             playerMario.SetActive(false);
             playerMario.transform.position = spawnPosition;
 
-            // Input provider para teclado (usa a camera criada)
+            // Keyboard input, relative to that camera
             var inputProvider = playerMario.AddComponent<PlayerTestInputProvider>();
             inputProvider.cameraTransform = camObj.transform;
 
@@ -70,14 +70,14 @@ namespace ParkourRL
             }
 
             playerMario.SetActive(true);
-            Debug.Log($"[PlayerMario] Mario de TESTE spawnado em {spawnPosition}. Use WASD + Espaco para controlar.");
+            Debug.Log($"[PlayerMario] Test Mario spawned at {spawnPosition}. Control it with WASD and Space.");
         }
 
         void LateUpdate()
         {
             if (playerMario != null && playerCam != null)
             {
-                // Camera segue o Mario
+                // Follow Mario
                 Vector3 targetPos = playerMario.transform.position + new Vector3(0, 5, -8);
                 playerCam.transform.position = Vector3.Lerp(playerCam.transform.position, targetPos, 5f * Time.deltaTime);
                 playerCam.transform.LookAt(playerMario.transform.position + Vector3.up * 1f);
@@ -86,7 +86,7 @@ namespace ParkourRL
     }
 
     /// <summary>
-    /// Input provider para teclado -- controle direto do Mario via WASD + Espaco.
+    /// Keyboard input provider: drives Mario directly with WASD and Space.
     /// </summary>
     public class PlayerTestInputProvider : SM64InputProvider
     {

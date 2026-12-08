@@ -14,6 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from benchmarks.unity_shared import BEHAVIORS
+
 
 def generate_yaml(common, behaviors, out_path, max_steps_per_behavior=None):
     c = common["common"]
@@ -65,28 +67,24 @@ def generate_yaml(common, behaviors, out_path, max_steps_per_behavior=None):
     return out_path
 
 
-def default_behaviors():
-    # Must match CompetitiveParkourEnvironment.cs behaviorNames.
-    return ["MarioParkourPPO", "MarioParkourSAC", "MarioParkourDQN"]
-
-
 def run(common, out_dir, run_id, behaviors=None, max_steps_per_behavior=None,
         base_port=5035, env_path=None, no_graphics=True, seed=0,
-        python_exe=r"venv_mlagents\Scripts\python.exe"):
-    behaviors = behaviors or default_behaviors()
+        python_exe=None):
+    behaviors = behaviors or list(BEHAVIORS)
+    python_exe = python_exe or sys.executable
     out_path = os.path.join(out_dir, f"{run_id}_ppo_mlagents.yaml")
     generate_yaml(common, behaviors, out_path, max_steps_per_behavior)
     # NOTE: invoked as `python -m ...` (not the mlagents-learn.exe wrapper:
     # setuptools entry-point launchers exit silently in this venv).
-    cmd = (f"{python_exe} -m mlagents.trainers.learn {out_path} "
+    cmd = (f'& "{python_exe}" -m mlagents.trainers.learn "{out_path}" '
            f"--run-id {run_id}_mlagents --seed {seed} "
            f"--base-port {base_port} --force")
     if env_path:
-        cmd += f" --env {env_path}" + (" --no-graphics" if no_graphics else "")
+        cmd += f' --env "{env_path}"' + (" --no-graphics" if no_graphics else "")
     print(f"[mlagents] YAML written to: {out_path}")
     print(f"[mlagents] max_steps/behavior={max_steps_per_behavior} "
           f"(x{len(behaviors)} behaviors = {max_steps_per_behavior * len(behaviors)} transitions)")
-    print(f"[mlagents] Run:")
+    print("[mlagents] Run (PowerShell):")
     print(f"  {cmd}")
     print("[mlagents] NOTE: 3 separate PPO policies (same hyperparams), vs 1 shared policy in sb3/cleanrl/rllib.")
     return out_path, cmd

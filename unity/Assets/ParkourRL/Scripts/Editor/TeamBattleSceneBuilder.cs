@@ -9,8 +9,8 @@ using UnityEditor.SceneManagement;
 namespace ParkourRL
 {
     /// <summary>
-    /// Script auxiliar para construir rapidamente a cena TeamBattle.
-    /// Pode ser executado via Editor ou via script.
+    /// Editor helper that builds the TeamBattle scene from scratch.
+    /// Run it from Assets > Create > Team Battle Scene.
     /// </summary>
     public class TeamBattleSceneBuilder : MonoBehaviour
     {
@@ -21,22 +21,22 @@ namespace ParkourRL
         {
             Debug.Log("[TeamBattleBuilder] Starting Team Battle scene construction...");
 
-            // Limpar cena existente (exceto este script)
+            // Clear the current scene, except this object
             ClearScene();
 
-            // Criar arena
+            // Arena
             CreateArenaPlatform();
 
-            // Criar spawn points
+            // Spawn points
             CreateTeamSpawnPoints();
 
-            // Criar arena center marker
+            // Arena center marker
             CreateArenaCenterMarker();
 
-            // Criar manager
+            // Manager
             CreateTeamBattleManager();
 
-            // Criar lighting
+            // Lighting
             CreateLighting();
 
             Debug.Log("[TeamBattleBuilder] Team Battle scene built successfully!");
@@ -45,7 +45,7 @@ namespace ParkourRL
 
         private void ClearScene()
         {
-            // Remover todos os objetos exceto este
+            // Remove every object but this one
             GameObject[] allObjects = FindObjectsOfType<GameObject>();
             foreach (GameObject obj in allObjects)
             {
@@ -58,35 +58,23 @@ namespace ParkourRL
 
         private void CreateArenaPlatform()
         {
-            // Arena principal
-            GameObject arenaPlatform = new GameObject("ArenaPlatform");
+            // libsm64 reads the geometry from the MeshCollider of the object with SM64StaticTerrain
+            GameObject arenaPlatform = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            arenaPlatform.name = "ArenaPlatform";
             arenaPlatform.transform.position = Vector3.zero;
-            arenaPlatform.transform.localScale = new Vector3(40, 1, 40);
+            arenaPlatform.transform.localScale = new Vector3(100, 1, 100);
 
-            // Adicionar cubo visual
-            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            MeshFilter meshFilter = cube.GetComponent<MeshFilter>();
-            MeshRenderer meshRenderer = cube.GetComponent<MeshRenderer>();
-            Collider collider = cube.GetComponent<Collider>();
-            DestroyImmediate(collider);
+            Mesh mesh = arenaPlatform.GetComponent<MeshFilter>().sharedMesh;
+            DestroyImmediate(arenaPlatform.GetComponent<BoxCollider>());
+            arenaPlatform.AddComponent<MeshCollider>().sharedMesh = mesh;
 
-            cube.transform.SetParent(arenaPlatform.transform);
-            cube.transform.localPosition = Vector3.zero;
-            cube.transform.localScale = Vector3.one;
-            cube.name = "Geometry";
-
-            // Material
             Material platformMat = new Material(Shader.Find("Standard"));
             platformMat.color = new Color(0.7f, 0.6f, 0.5f);
-            meshRenderer.material = platformMat;
+            arenaPlatform.GetComponent<MeshRenderer>().sharedMaterial = platformMat;
 
-            // Add required components
-            BoxCollider bc = arenaPlatform.AddComponent<BoxCollider>();
-            bc.size = Vector3.one;
+            arenaPlatform.AddComponent<SM64StaticTerrain>();
 
-            SM64StaticTerrain terrain = arenaPlatform.AddComponent<SM64StaticTerrain>();
-
-            Debug.Log("[TeamBattleBuilder] Arena criada!");
+            Debug.Log("[TeamBattleBuilder] Arena created!");
         }
 
         private void CreateTeamSpawnPoints()
@@ -109,14 +97,14 @@ namespace ParkourRL
                 spawn.transform.position = new Vector3(18, 2, -10 + i * 5);
             }
 
-            Debug.Log("[TeamBattleBuilder] Spawn points criados!");
+            Debug.Log("[TeamBattleBuilder] Spawn points created!");
         }
 
         private void CreateArenaCenterMarker()
         {
             GameObject centerMarker = new GameObject("ArenaCenter");
             centerMarker.transform.position = Vector3.zero;
-            Debug.Log("[TeamBattleBuilder] Arena center marker criado!");
+            Debug.Log("[TeamBattleBuilder] Arena center marker created!");
         }
 
         private void CreateTeamBattleManager()
@@ -152,7 +140,7 @@ namespace ParkourRL
                 }
             }
 
-            // Usar reflection para setar campos privados
+            // The fields are private: set them through reflection
             var teamASpawnsField = typeof(TeamBattleEnvironment).GetField("teamASpawnPoints",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             var teamBSpawnsField = typeof(TeamBattleEnvironment).GetField("teamBSpawnPoints",
@@ -167,19 +155,19 @@ namespace ParkourRL
             if (arenaCenterField != null && arenaCenter != null)
                 arenaCenterField.SetValue(env, arenaCenter.transform);
 
-            // Carregar Mario prefab
+            // Load the Mario prefab
             GameObject marioPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Mario.prefab");
             var marioPrefabField = typeof(TeamBattleEnvironment).GetField("marioPrefab",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             if (marioPrefabField != null)
                 marioPrefabField.SetValue(env, marioPrefab);
 
-            Debug.Log("[TeamBattleBuilder] TeamBattleManager criado e configurado!");
+            Debug.Log("[TeamBattleBuilder] TeamBattleManager created and configured!");
         }
 
         private void CreateLighting()
         {
-            // Luz direcional
+            // Directional light
             GameObject light = new GameObject("Directional Light");
             Light lightComponent = light.AddComponent<Light>();
             lightComponent.type = LightType.Directional;
@@ -187,33 +175,33 @@ namespace ParkourRL
             light.transform.position = new Vector3(10, 10, 10);
             light.transform.rotation = Quaternion.Euler(45, -30, 0);
 
-            Debug.Log("[TeamBattleBuilder] Lighting criado!");
+            Debug.Log("[TeamBattleBuilder] Lighting created!");
         }
 
         /// <summary>
-        /// Static helper para criar a cena sem precisar de componente
+        /// Creates the scene without needing the component
         /// </summary>
         [MenuItem("Assets/Create/Team Battle Scene")]
         public static void CreateTeamBattleSceneMenu()
         {
-            // Criar nova cena
+            // New scene
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // Criar builder object
+            // Builder object
             GameObject builderObj = new GameObject("_SceneBuilder");
             TeamBattleSceneBuilder builder = builderObj.AddComponent<TeamBattleSceneBuilder>();
 
-            // Executar build
+            // Build
             builder.BuildTeamBattleScene();
 
-            // Salvar cena
+            // Save
             EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene(),
                 "Assets/ParkourRL/Scenes/TeamBattle.unity");
 
-            // Remover builder
+            // Remove the builder
             DestroyImmediate(builderObj);
 
-            Debug.Log("[TeamBattleBuilder] TeamBattle.unity criada e salva!");
+            Debug.Log("[TeamBattleBuilder] TeamBattle.unity created and saved!");
         }
 
 #endif

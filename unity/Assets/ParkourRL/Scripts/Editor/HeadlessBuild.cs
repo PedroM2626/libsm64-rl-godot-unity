@@ -11,7 +11,7 @@ namespace ParkourRL
     /// <summary>
     /// Headless player build for ML-Agents / SB3 training (no Editor UI needed at run time).
     /// Invoked from CLI, e.g.:
-    ///   Unity.exe -batchmode -nographics -projectPath D:\libsm64-unity-master
+    ///   Unity.exe -batchmode -nographics -projectPath <repository>/unity
     ///     -executeMethod ParkourRL.HeadlessBuild.BuildCompetitive
     ///     -buildOut Builds/CompetitiveHeadless/CompetitiveParkour.exe -quit -logFile Builds/build.log
     /// Optional CLI args:
@@ -25,8 +25,10 @@ namespace ParkourRL
 
         public static void BuildCompetitive()
         {
-            EnsureEvalRunner();
             string scene = GetArg("-buildScene", DefaultScene);
+            // The eval runner drives MarioCompetitiveAgents, which only that scene has.
+            if (scene == DefaultScene)
+                EnsureEvalRunner();
             string outPath = GetArg("-buildOut", "Builds/CompetitiveHeadless/CompetitiveParkour.exe");
 
             Debug.Log($"[HeadlessBuild] Scene: {scene}");
@@ -47,8 +49,9 @@ namespace ParkourRL
                       $"in {report.summary.totalTime.TotalSeconds:F0}s -> {report.summary.outputPath}");
             if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
             {
-                Debug.LogError("[HeadlessBuild] BUILD FAILED — see log above.");
+                Debug.LogError("[HeadlessBuild] BUILD FAILED: see the log above.");
                 EditorApplication.Exit(1);
+                return;
             }
 
             // libsm64 loads baserom.us.z64 from the folder containing the player
@@ -94,8 +97,7 @@ namespace ParkourRL
         /// </summary>
         public static void EnsureEvalRunner()
         {
-            string scene = GetArg("-buildScene", DefaultScene);
-            var unityScene = UnityEditor.SceneManagement.EditorSceneManager.OpenScene(scene);
+            var unityScene = UnityEditor.SceneManagement.EditorSceneManager.OpenScene(DefaultScene);
             var existing = Object.FindObjectOfType<OnnxEvalRunner>();
             OnnxEvalRunner runner;
             if (existing == null)

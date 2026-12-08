@@ -3,9 +3,13 @@
 Based on the godot_rl rllib_example.py reference implementation.
 Uses tune.Tuner with raw config dict to avoid PPOConfig translation issues.
 
-Usage:
-  1. Press PLAY in the Godot editor on the brawl_main scene
-  2. Run: python rl_brawl/train_rllib_mappo.py --config_file rl_brawl/rllib_config.yaml --experiment_dir logs/rllib
+Usage (from the godot/ folder):
+  1. Run: python rl_brawl/train_rllib_mappo.py
+  2. Press PLAY in the Godot editor on the brawl_main scene when Python starts waiting
+
+When training ends, one ONNX file per team is written for Godot's ONNX inference mode.
+To export an existing checkpoint without training:
+  python rl_brawl/train_rllib_mappo.py --export_checkpoint <checkpoint_dir>
 """
 import argparse
 import os
@@ -13,6 +17,7 @@ import pathlib
 import sys
 
 import numpy as np
+import torch
 
 import ray
 import yaml
@@ -21,6 +26,7 @@ from ray.tune import RunConfig, CheckpointConfig
 from ray.rllib.env.wrappers.pettingzoo_env import ParallelPettingZooEnv
 from ray.rllib.models import ModelCatalog
 from ray.rllib.policy.policy import Policy, PolicySpec
+from ray.rllib.utils.filter import MeanStdFilter
 
 # Add repository root to path for local imports
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -52,16 +58,70 @@ def build_policy_names(num_teams: int, team_size: int, num_envs: int) -> list:
     return per_env * num_envs
 
 
+class GodotPolicy(torch.nn.Module):
+    """A trained policy with the inputs and outputs that godot_rl's sync.gd uses.
+
+    Inputs: obs [1, N], state [1, M], state_ins [1]. Outputs: output [1, actions],
+    state_outs [1]. The observation normalization learned by MeanStdFilter is built in.
+    """
+
+    def __init__(self, policy):
+        super().__init__()
+        spaces = policy.observation_space.original_space
+        obs_size = spaces["obs"].shape[0]
+        self.action_count = len(policy.action_space)  # one continuous value each
+        self.net = policy.model.policy_model
+
+        mean = np.zeros(obs_size, dtype=np.float32)
+        scale = np.ones(obs_size, dtype=np.float32)
+        for connector in policy.agent_connectors.connectors:
+            obs_filter = getattr(connector, "filter", None)
+            if isinstance(obs_filter, MeanStdFilter):
+                # The filter covers the flattened [obs | state] vector.
+                if obs_filter.demean:
+                    mean = np.asarray(obs_filter.running_stats.mean[:obs_size], dtype=np.float32)
+                if obs_filter.destd:
+                    std = np.asarray(obs_filter.running_stats.std[:obs_size])
+                    scale = (1.0 / (std + 1e-8)).astype(np.float32)
+        self.register_buffer("mean", torch.from_numpy(mean.copy()))
+        self.register_buffer("scale", torch.from_numpy(scale.copy()))
+
+    def forward(self, obs, state, state_ins):
+        x = (obs - self.mean) * self.scale
+        # `state` only feeds the critic, but Godot sends it: keep it a model input.
+        x = x + 0.0 * state.sum(dim=1, keepdim=True)
+        out, _ = self.net({"obs": x, "obs_flat": x}, [], None)
+        # The output holds a (mean, log_std) pair per action.
+        means = out.reshape(-1, self.action_count, 2)[:, :, 0]
+        return means, state_ins
+
+
+def export_onnx(policy, path: str) -> None:
+    spaces = policy.observation_space.original_space
+    model = GodotPolicy(policy).cpu().eval()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    torch.onnx.export(
+        model,
+        (torch.zeros(1, spaces["obs"].shape[0]),
+         torch.zeros(1, spaces["state"].shape[0]),
+         torch.zeros(1)),
+        path,
+        opset_version=12,
+        input_names=["obs", "state", "state_ins"],
+        output_names=["output", "state_outs"],
+    )
+    print(f"Saved ONNX policy to {pathlib.Path(path).resolve()}")
+
+
 def export_policies(checkpoint_dir: str, export_dir: str) -> None:
     """Export every policy of an algorithm checkpoint to ONNX.
 
     Only the policies are loaded. Restoring the whole Algorithm would create a new
     environment and wait for a Godot connection that no longer exists.
     """
-    for policy_name, policy in Policy.from_checkpoint(checkpoint_dir).items():
-        export_path = os.path.join(export_dir, f"{policy_name}_onnx")
-        policy.export_model(export_path, onnx=12)
-        print(f"Saving onnx policy to {pathlib.Path(export_path).resolve()}")
+    policies = Policy.from_checkpoint(os.path.abspath(checkpoint_dir))
+    for policy_name, policy in policies.items():
+        export_onnx(policy, os.path.join(export_dir, f"{policy_name}.onnx"))
 
 
 if __name__ == "__main__":
@@ -76,6 +136,8 @@ if __name__ == "__main__":
     parser.add_argument("--num_teams", default=2, type=int, help="Number of teams (must match Godot scene)")
     parser.add_argument("--team_size", default=3, type=int, help="Members per team (must match Godot scene)")
     parser.add_argument("--num_envs", default=4, type=int, help="Number of parallel envs (must match Godot scene)")
+    parser.add_argument("--export_checkpoint", default=None, type=str,
+                        help="Export the policies of this checkpoint to ONNX and exit")
     args, extras = parser.parse_known_args()
 
     # Load config from YAML
@@ -86,6 +148,11 @@ if __name__ == "__main__":
 
     # Register custom model for MAPPO central critic
     ModelCatalog.register_custom_model("central_critic_model", CentralCriticModel)
+
+    if args.export_checkpoint:
+        export_policies(args.export_checkpoint,
+                        os.path.join(os.path.abspath(args.export_checkpoint), "onnx_export"))
+        sys.exit(0)
 
     # ---- Register env creator ----
     # With num_workers=0, only the local worker (worker_index=0) runs.

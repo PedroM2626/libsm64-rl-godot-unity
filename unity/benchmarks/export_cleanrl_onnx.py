@@ -4,9 +4,8 @@ Loads the state dict saved by benchmarks/ppo_cleanrl.py into the VENDORED
 CleanRL Agent (same architecture/HIDDEN) and traces ONLY the deterministic
 path: obs [1,42] -> actor_mean -> action [1,5] (CleanRL deterministic eval =
 mean, no sampling). Buttons thresholded (>0) by the Unity runner, exactly like
-training. Run AFTER the 1M benchmark:
-  venv_mlagents\\Scripts\\python.exe benchmarks/export_cleanrl_onnx.py \
-    --checkpoint benchmarks/runs/one_m/ppo_cleanrl_seed0.pt
+training. Run after a benchmark run:
+  python benchmarks/export_cleanrl_onnx.py --checkpoint benchmarks/runs/one_m/ppo_cleanrl_seed0.pt
 """
 import argparse
 import os
@@ -57,7 +56,8 @@ def main(argv=None):
         input_names=["vector_observation"],
         output_names=["action"],
     )
-    print(f"[OK] CleanRL ONNX (actor_mean, in-Unity eval ready) -> {out}")
+    print(f"[OK] CleanRL ONNX (actor_mean) -> {out}")
+    print("     Copy it to Assets/ParkourRL/Models/Eval/cleanrl_seed0.onnx for OnnxEvalRunner.")
 
 
 if __name__ == "__main__":

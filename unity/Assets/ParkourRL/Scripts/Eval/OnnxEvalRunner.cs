@@ -25,10 +25,10 @@ namespace ParkourRL
     ///   CompetitiveParkourEval.exe -nographics -batchmode
     ///     -evalModel sb3 [-evalModel1 ...] [-evalModel2 ...]
     ///       keys: sb3 | cleanrl | rllib | mlagents  (slot default = slot0 key)
-    ///     -evalEpisodes 20 -evalOut D:\path\eval_sb3.csv [-evalTimeoutMin 30]
+    ///     -evalEpisodes 20 -evalOut eval_sb3.csv [-evalTimeoutMin 30]
     ///
     /// OBSERVER MODE (the official benchmark-eval protocol):
-    ///   ... -evalObserve 1 -evalEpisodes 60 -evalOut D:\path\eval_sb3.csv
+    ///   ... -evalObserve 1 -evalEpisodes 60 -evalOut eval_sb3.csv
     ///   (no -evalModel needed) *while a Python bridge drives the agents* via a
     ///   trainer connection (evaluate.py --env <same exe> --additional-args ...).
     ///   Python = policy inference for ANY framework (proven path, zero Unity
@@ -68,11 +68,10 @@ namespace ParkourRL
             public string maskName; // hybrid models only: action_masks input name
             public Tensor maskTensor; // all-ones (all discrete actions enabled)
             public int episodes;
-            public bool prevFinished;
+            public int goalsAtStart; // agent.GoalsReached when the episode began
             public float lastTime;
             public float minDist;
             public int decisions;
-            public float finishTime;
         }
 
         private List<Slot> slots = new List<Slot>();
@@ -142,7 +141,7 @@ namespace ParkourRL
             string[] keys = { m0, m1, m2 };
             for (int i = 0; i < agents.Length && i < 3; i++)
             {
-                var slot = new Slot { agent = agents[i], lastTime = 0f, minDist = float.MaxValue };
+                var slot = new Slot { agent = agents[i], goalsAtStart = agents[i].GoalsReached, minDist = float.MaxValue };
                 if (!observeOnly)
                 {
                     try { LoadModel(slot, keys[i]); }
@@ -253,32 +252,26 @@ namespace ParkourRL
                     slot.agent.SetEvalAction(act[0], act[1], act[2] > 0f, act[3] > 0f, act[4] > 0f);
                 }
                 // 4) track episode boundary (time reset) + success
-                bool fin = slot.agent.HasFinished;
                 float t = slot.agent.EpisodeTimeElapsed;
                 float d = slot.agent.GetDistanceToGoal();
                 if (d < slot.minDist) slot.minDist = d;
                 slot.decisions++;
-                if (fin && !slot.prevFinished) slot.finishTime = t;
                 if (t < slot.lastTime - 1e-3f)
                 {
                     // boundary: previous episode ended. InvariantCulture: the OS
                     // locale may use ',' as decimal separator (pt-BR), which would
-                    // corrupt the CSV — format explicitly.
+                    // corrupt the CSV, so format explicitly.
                     var inv = System.Globalization.CultureInfo.InvariantCulture;
-                    bool success = slot.prevFinished;
+                    bool success = slot.agent.GoalsReached > slot.goalsAtStart;
                     string row = string.Format(inv, "{0},{1},{2},{3:F2},{4:F2},{5}",
                         slot.episodes, slot.agent.teamId, (success ? 1 : 0),
-                        (success ? slot.finishTime : t), slot.minDist, slot.decisions);
+                        (success ? slot.agent.LastGoalTime : slot.lastTime), slot.minDist, slot.decisions);
                     rows.Add(row);
                     try { csvWriter.WriteLine(row); csvWriter.Flush(); } catch { }
                     slot.episodes++;
                     slot.minDist = float.MaxValue;
                     slot.decisions = 0;
-                    slot.prevFinished = false;
-                }
-                else
-                {
-                    slot.prevFinished = fin;
+                    slot.goalsAtStart = slot.agent.GoalsReached;
                 }
                 slot.lastTime = t;
             }

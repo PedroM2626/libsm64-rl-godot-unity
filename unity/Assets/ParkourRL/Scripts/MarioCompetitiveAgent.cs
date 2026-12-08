@@ -8,14 +8,13 @@ using System.Collections.Generic;
 namespace ParkourRL
 {
     /// <summary>
-    /// Competitive Mario agent: competes against other Marios on the same map.
-    /// Can punch (Kick/B), stomp (Stomp/Z) and run over other agents.
-    /// Rewards based on relative position, speed and combat.
-    /// NOTE (DQN slot): SB3-DQN uses 18 discrete actions = 3 joyX x 3 joyY x 2 jump
-    /// (see convert_dqn_action in train_competitive_sb3.py). Kick/Stomp are always 0
-    /// for the DQN agent — combat must be learned via PPO/SAC slots.
+    /// Competitive Mario agent: races other Marios on the same map.
+    /// Observations include the three nearest rivals. libsm64 Marios do not collide with each
+    /// other, so the Kick and Stomp buttons only change Mario's own movement.
+    /// NOTE (DQN slot): train_competitive_sb3.py gives DQN 18 discrete actions
+    /// (3 stick X x 3 stick Y x 2 jump), so its Kick/Stomp buttons are always released.
     /// </summary>
-    public class MarioCompetitiveAgent : Agent
+    public class MarioCompetitiveAgent : MarioAgent
     {
         [Header("Mario Components")]
         [SerializeField] private SM64Mario marioComponent;
@@ -32,12 +31,6 @@ namespace ParkourRL
         [SerializeField] private int raycastCount = 8;
         [SerializeField] private float raycastDistance = 10f;
 
-        [HideInInspector] public Vector2 joystickInput;
-        [HideInInspector] public bool jumpPressed;
-        [HideInInspector] public bool kickPressed;
-        [HideInInspector] public bool stompPressed;
-        [HideInInspector] public Vector3 cameraLookDirection;
-
         private Vector3 startPosition;
         private Vector3 previousPosition;
         private float initialDistanceToGoal;
@@ -45,46 +38,34 @@ namespace ParkourRL
         private float bestDistanceToGoal;
         private float episodeTime;
         private float bestCompletionTime;
-        private bool hasFinished = false;
-        private int ranking = 0; // 0 = not finished, 1 = primeiro, etc.
 
         private const float MAX_EPISODE_TIME = 45f; // More time for competition
         private RaycastHit[] raycastHitsCache = new RaycastHit[1];
 
-        // Fallback: detecta se OnActionReceived nunca foi chamado (sem trainer)
-        private bool actionReceivedThisEpisode = false;
-        private float timeSinceEpisodeStart = 0f;
-        private const float TRAINER_GRACE_PERIOD = 1.0f; // segundos para esperar trainer
-        private bool usingFallbackActions = false;
-        private float randomActionTimer = 0f;
-        private const float RANDOM_ACTION_INTERVAL = 0.3f;
+        /// <summary>Number of times this agent has reached the goal since it was spawned.</summary>
+        public int GoalsReached { get; private set; }
+
+        /// <summary>Duration in seconds of the last episode that ended at the goal.</summary>
+        public float LastGoalTime { get; private set; }
 
         // ===== EVAL MODE (in-game ONNX evaluation, see OnnxEvalRunner) =====
-        // When true, OnnxEvalRunner drives this agent via SetEvalAction and the
-        // random-fallback below is suppressed. Training path untouched.
+        // When true, OnnxEvalRunner drives this agent via SetEvalAction and the actions
+        // coming from the ML-Agents policy are ignored. The training path is untouched.
         [HideInInspector] public bool evalMode = false;
 
         /// <summary>
-        /// Inject an externally-computed action (eval only). Also marks the episode
-        /// as action-driven so fallback random actions never overwrite it, and keeps
-        /// the camera facing the goal like the training path does.
+        /// Inject an externally-computed action (eval only), keeping the camera facing the
+        /// goal like the training path does.
         /// </summary>
         public void SetEvalAction(float joyX, float joyY, bool jump, bool kick, bool stomp)
         {
             evalMode = true;
-            actionReceivedThisEpisode = true;
-            usingFallbackActions = false;
             joystickInput = new Vector2(Mathf.Clamp(joyX, -1f, 1f), Mathf.Clamp(joyY, -1f, 1f));
             jumpPressed = jump;
             kickPressed = kick;
             stompPressed = stomp;
             if (targetGoal != null)
-            {
-                cameraLookDirection = (targetGoal.position - transform.position).normalized;
-                cameraLookDirection.y = 0;
-                if (cameraLookDirection.sqrMagnitude < 0.01f)
-                    cameraLookDirection = Vector3.forward;
-            }
+                LookTowards(targetGoal.position);
             // Mirror OnActionReceived bookkeeping: training updates these once per
             // decision (DecisionPeriod physics steps). The eval runner injects at the
             // same cadence, so velocity observations keep training semantics.
@@ -103,8 +84,6 @@ namespace ParkourRL
                 marioComponent = GetComponent<SM64Mario>();
             bestCompletionTime = MAX_EPISODE_TIME;
         }
-        
-
 
         public override void Initialize()
         {
@@ -122,12 +101,6 @@ namespace ParkourRL
         public override void OnEpisodeBegin()
         {
             ResetInputs();
-            hasFinished = false;
-            ranking = 0;
-            actionReceivedThisEpisode = false;
-            timeSinceEpisodeStart = 0f;
-            usingFallbackActions = false;
-            randomActionTimer = 0f;
 
             if (competitiveEnv != null)
             {
@@ -144,15 +117,6 @@ namespace ParkourRL
             bestDistanceToGoal = initialDistanceToGoal;
             previousPosition = transform.position;
             episodeTime = 0f;
-        }
-
-        private void ResetInputs()
-        {
-            joystickInput = Vector2.zero;
-            jumpPressed = false;
-            kickPressed = false;
-            stompPressed = false;
-            cameraLookDirection = Vector3.forward;
         }
 
         public void SetRivals(List<MarioCompetitiveAgent> allAgents)
@@ -264,7 +228,7 @@ namespace ParkourRL
                 {
                     sensor.AddObservation(0f);
                     sensor.AddObservation(0f);
-                    sensor.AddObservation(1f); // Longe
+                    sensor.AddObservation(1f); // Far away
                     sensor.AddObservation(0f);
                 }
             }
@@ -272,28 +236,10 @@ namespace ParkourRL
             // Total: 3 + 4 + 3 + 1 + 16 + 1 + 1 + 1 + 12 = 42
         }
 
-        private float lastActionLogTime = 0f;
-        private bool firstActionReceived = false;
-        
         public override void OnActionReceived(ActionBuffers actions)
         {
-            if (hasFinished) 
-            {
+            if (evalMode)
                 return;
-            }
-            actionReceivedThisEpisode = true;
-            
-            // If was using fallback, deactivate
-            if (usingFallbackActions)
-            {
-                usingFallbackActions = false;
-            }
-            
-            // Log on first action received
-            if (!firstActionReceived)
-            {
-                firstActionReceived = true;
-            }
 
             // Continuous actions: joystick
             joystickInput = new Vector2(
@@ -305,24 +251,13 @@ namespace ParkourRL
             jumpPressed = actions.DiscreteActions[0] == 1;
             kickPressed = actions.DiscreteActions[1] == 1;
             stompPressed = actions.DiscreteActions[2] == 1;
-            
-            // Log every 2 seconds for debug
-            if (Time.time - lastActionLogTime > 2f)
-            {
-                lastActionLogTime = Time.time;
-            }
 
             // Camera points toward goal
             if (targetGoal != null)
-            {
-                cameraLookDirection = (targetGoal.position - transform.position).normalized;
-                cameraLookDirection.y = 0;
-                if (cameraLookDirection.sqrMagnitude < 0.01f)
-                    cameraLookDirection = Vector3.forward;
-            }
+                LookTowards(targetGoal.position);
 
             // ========== COMPETITIVE REWARDS ==========
-            // NOTE: episodeTime is now incremented in FixedUpdate for accuracy
+            // Goal, fall and timeout are checked in FixedUpdate.
             Vector3 currentPos = transform.position;
             float currentDistance = GetDistanceToGoal();
 
@@ -332,15 +267,8 @@ namespace ParkourRL
             AddReward(stepPenalty);
 
             // -- Progress reward --
-            float distanceDelta = previousDistanceToGoal - currentDistance;
-            if (distanceDelta > 0.01f)
-            {
-                AddReward(distanceDelta * 3.0f);
-            }
-            else if (distanceDelta < -0.01f)
-            {
-                AddReward(distanceDelta * 0.3f);
-            }
+            // Symmetric, so walking back and forth cannot accumulate reward.
+            AddReward((previousDistanceToGoal - currentDistance) * 3.0f);
 
             // -- Distance milestone --
             if (currentDistance < bestDistanceToGoal - 1.0f)
@@ -373,34 +301,21 @@ namespace ParkourRL
             }
         }
 
-
-
         void FixedUpdate()
         {
-            if (hasFinished) return;
-
             // Episode timer - runs every FixedUpdate for accuracy
-            timeSinceEpisodeStart += Time.fixedDeltaTime;
             episodeTime += Time.fixedDeltaTime;
 
-            // Fallback actions if trainer not connected (suppressed in eval mode:
-            // OnnxEvalRunner drives inputs via SetEvalAction instead).
-            if (!evalMode && !actionReceivedThisEpisode && timeSinceEpisodeStart > TRAINER_GRACE_PERIOD)
+            if (GoalArea.Contains(targetGoal, transform.position))
             {
-                randomActionTimer += Time.fixedDeltaTime;
-                if (randomActionTimer >= RANDOM_ACTION_INTERVAL)
-                {
-                    randomActionTimer = 0f;
-                    GenerateRandomActions();
-                }
+                ReachGoal();
+                return;
             }
 
             // Death by fall (checked every physics frame)
-            Vector3 currentPos = transform.position;
-            if (currentPos.y < startPosition.y - 3.0f)
+            if (transform.position.y < startPosition.y - 3.0f)
             {
-                float currentDistance = GetDistanceToGoal();
-                float progressRatio = 1.0f - (currentDistance / Mathf.Max(initialDistanceToGoal, 0.1f));
+                float progressRatio = 1.0f - (GetDistanceToGoal() / Mathf.Max(initialDistanceToGoal, 0.1f));
                 AddReward(-2.0f + progressRatio * 1.0f);
                 EndEpisode();
                 return;
@@ -409,67 +324,34 @@ namespace ParkourRL
             // Timeout (checked every physics frame)
             if (episodeTime >= MAX_EPISODE_TIME)
             {
-                float currentDistance = GetDistanceToGoal();
-                float progressRatio = 1.0f - (currentDistance / Mathf.Max(initialDistanceToGoal, 0.1f));
+                float progressRatio = 1.0f - (GetDistanceToGoal() / Mathf.Max(initialDistanceToGoal, 0.1f));
                 AddReward(-8.0f + progressRatio * 3.0f);
                 EndEpisode();
-                return;
             }
         }
 
-        private void GenerateRandomActions()
+        private void ReachGoal()
         {
-            // Generate random actions for exploration
-            joystickInput = new Vector2(
-                Random.Range(-1f, 1f),
-                Random.Range(-1f, 1f)
-            );
+            // Time bonus
+            float timeBonus = Mathf.Max(0, MAX_EPISODE_TIME - episodeTime) * 2.0f;
 
-            // 30% jump chance, 10% kick, 10% stomp
-            jumpPressed = Random.value < 0.3f;
-            kickPressed = Random.value < 0.1f;
-            stompPressed = Random.value < 0.1f;
-
-            // Camera points toward goal
-            if (targetGoal != null)
+            // Personal record bonus
+            float recordBonus = 0f;
+            if (episodeTime < bestCompletionTime)
             {
-                cameraLookDirection = (targetGoal.position - transform.position).normalized;
-                cameraLookDirection.y = 0;
-                if (cameraLookDirection.sqrMagnitude < 0.01f)
-                    cameraLookDirection = Vector3.forward;
-            }
-        }
-
-        private void ApplyFallbackRewards()
-        {
-            Vector3 currentPos = transform.position;
-            float currentDistance = GetDistanceToGoal();
-
-            // -- Inactivity penalty --
-            float moveDelta = Vector3.Distance(currentPos, previousPosition);
-            float stepPenalty = (moveDelta < 0.05f) ? -0.015f : -0.003f;
-            AddReward(stepPenalty);
-
-            // -- Progress reward --
-            float distanceDelta = previousDistanceToGoal - currentDistance;
-            if (distanceDelta > 0.01f)
-            {
-                AddReward(distanceDelta * 3.0f);
-            }
-            else if (distanceDelta < -0.01f)
-            {
-                AddReward(distanceDelta * 0.3f);
+                recordBonus = (bestCompletionTime - episodeTime) * 3.0f;
+                bestCompletionTime = episodeTime;
             }
 
-            // -- Distance milestone --
-            if (currentDistance < bestDistanceToGoal - 1.0f)
-            {
-                AddReward(5.0f);
-                bestDistanceToGoal = currentDistance;
-            }
+            GoalsReached++;
+            LastGoalTime = episodeTime;
 
-            previousDistanceToGoal = currentDistance;
-            previousPosition = currentPos;
+            // The environment only keeps the scoreboard; there is no reward for beating rivals.
+            if (competitiveEnv != null)
+                competitiveEnv.RegisterFinish(this);
+
+            AddReward(50f + timeBonus + recordBonus);
+            EndEpisode();
         }
 
         // ===== PUBLIC METHODS =====
@@ -498,44 +380,9 @@ namespace ParkourRL
             return (float)aheadCount / Mathf.Max(rivals.Count, 1);
         }
 
-        public void OnRivalFinished(MarioCompetitiveAgent rival)
-        {
-            // Rival finished first -- no penalty in simultaneous mode
-        }
-
         public void SetGoal(Transform g) { targetGoal = g; }
         public void SetCompetitiveEnv(CompetitiveParkourEnvironment env) { competitiveEnv = env; }
-        public bool HasFinished => hasFinished;
         public float EpisodeTimeElapsed => episodeTime;
-
-        void OnTriggerEnter(Collider other)
-        {
-            if (other.CompareTag("Goal") && !hasFinished)
-            {
-                hasFinished = true;
-
-                // Time bonus
-                float timeRemaining = Mathf.Max(0, MAX_EPISODE_TIME - episodeTime);
-                float timeBonus = timeRemaining * 2.0f;
-
-                // Personal record bonus
-                float recordBonus = 0f;
-                if (episodeTime < bestCompletionTime)
-                {
-                    recordBonus = (bestCompletionTime - episodeTime) * 3.0f;
-                    bestCompletionTime = episodeTime;
-                }
-
-                // Ranking bonus (We only register the win, no massive bonuses to avoid direct competition for points)
-                if (competitiveEnv != null)
-                {
-                    ranking = competitiveEnv.RegisterFinish(this);
-                }
-
-                AddReward(50f + timeBonus + recordBonus);
-                EndEpisode();
-            }
-        }
 
         void OnDrawGizmosSelected()
         {

@@ -7,9 +7,10 @@ using Unity.MLAgents;
 namespace ParkourRL
 {
     /// <summary>
-    /// Ambiente de batalha em times: 2 times com 5 Marios cada competem.
-    /// Usa MA-POCA (Multi-Agent POsthumous Credit Assignment) para recompensas cooperativas.
-    /// Tipo de MARL: CTDE (Centralized Training with Decentralized Execution).
+    /// Team battle: two teams of five Marios fight until one is eliminated or the time ends,
+    /// in which case the team with more survivors wins.
+    /// Team rewards are distributed through MA-POCA (Multi-Agent POsthumous Credit
+    /// Assignment): centralized training with decentralized execution.
     /// </summary>
     public class TeamBattleEnvironment : MonoBehaviour
     {
@@ -25,24 +26,24 @@ namespace ParkourRL
         [SerializeField] private Material teamBMaterial;
 
         [Header("Warm Start")]
-        [Tooltip("Uses a base model for warm-starting Mario in BehaviorParameters.")]
+        [Tooltip("Assigns a model to BehaviorParameters, used for inference when no trainer is connected. To warm start training, use mlagents-learn --initialize-from.")]
         [SerializeField] private bool useWarmStartModel = false;
         [SerializeField] private NNModel warmStartModel;
         [Tooltip("Asset path to auto-load the model in the editor when the field above is empty.")]
         [SerializeField] private string warmStartModelAssetPath = "";
 
         [Header("Arena Setup")]
-        [SerializeField] private Transform[] teamASpawnPoints;  // 5 spawn points para Time A
-        [SerializeField] private Transform[] teamBSpawnPoints;  // 5 spawn points para Time B
-        [SerializeField] private Transform arenaCenter;         // Centro da arena (para verificar limites)
+        [SerializeField] private Transform[] teamASpawnPoints;  // 5 spawn points of team A
+        [SerializeField] private Transform[] teamBSpawnPoints;  // 5 spawn points of team B
+        [SerializeField] private Transform arenaCenter;         // Arena center, for the bounds check
         [SerializeField] private float arenaRadius = 30f;       // Valid arena radius
 
         [Header("Battle Settings")]
         [SerializeField] private int marioPerTeam = 5;
         [SerializeField] private float maxBattleTime = 120f;    // Maximum battle time
-        [SerializeField] private float marioHealth = 100f;      // Vida inicial de cada Mario
-        [SerializeField] private float kickDamage = 20f;        // Dano de um chute
-        [SerializeField] private float stompDamage = 15f;       // Dano de um stompo
+        [SerializeField] private float marioHealth = 100f;      // Starting health of each Mario
+        [SerializeField] private float kickDamage = 20f;        // Damage of a kick
+        [SerializeField] private float stompDamage = 15f;       // Damage of a stomp
         [SerializeField] private float knockbackForce = 5f;     // Knockback force when hit
 
         [Header("Team Colors")]
@@ -51,25 +52,18 @@ namespace ParkourRL
         [Tooltip("Team B color (default = light blue). Leave as (0,0,0,0) to use default light blue.")]
         [SerializeField] private Color teamBColor = new Color(0, 0.7f, 1f);
 
-        // Estruturas internas
-        private List<TeamBattleAgent>[] agentsByTeam;           // agentsByTeam[0] = Team A, agentsByTeam[1] = Team B
-        private SimpleMultiAgentGroup[] teamGroups;             // MA-POCA groups: teamGroups[0] = Team A, teamGroups[1] = Team B
+        // Internal state; index 0 is team A, index 1 is team B
+        private List<TeamBattleAgent>[] roster;                  // every Mario of the team
+        private List<TeamBattleAgent>[] agentsByTeam;            // the ones still fighting
+        private SimpleMultiAgentGroup[] teamGroups;              // MA-POCA groups
         private float battleStartTime;
-        private bool battleActive = true;
-        private bool hasSpawned = false;
+        private bool battleActive;
 
         void Awake()
         {
-            agentsByTeam = new List<TeamBattleAgent>[2];
-            agentsByTeam[0] = new List<TeamBattleAgent>();
-            agentsByTeam[1] = new List<TeamBattleAgent>();
-
-            // Inicializar grupos MA-POCA para cada time
-            teamGroups = new SimpleMultiAgentGroup[2];
-            for (int i = 0; i < 2; i++)
-            {
-                teamGroups[i] = new SimpleMultiAgentGroup();
-            }
+            roster = new[] { new List<TeamBattleAgent>(), new List<TeamBattleAgent>() };
+            agentsByTeam = new[] { new List<TeamBattleAgent>(), new List<TeamBattleAgent>() };
+            teamGroups = new[] { new SimpleMultiAgentGroup(), new SimpleMultiAgentGroup() };
 
             TryResolveWarmStartModel();
         }
@@ -94,40 +88,41 @@ namespace ParkourRL
 
         void Start()
         {
-            // Garantir MeshColliders em todo terreno
             EnsureAllMeshColliders();
-
-            // Reload SM64 terrain
             SM64Context.RefreshStaticTerrain();
-
-            // Spawn all Marios (apenas uma vez)
-            if (!hasSpawned)
-            {
-                hasSpawned = true;
-                Invoke(nameof(SpawnAllMarios), 0.5f);
-            }
-            
-            battleStartTime = Time.time;
+            Invoke(nameof(SpawnAllMarios), 0.5f);
         }
 
         void FixedUpdate()
         {
             if (!battleActive) return;
 
-            // Check for victory: a team was eliminated
-            if (agentsByTeam[0].Count == 0 || agentsByTeam[1].Count == 0)
-            {
-                EndBattle();
-            }
-
-            // Check timeout
-            if (Time.time - battleStartTime > maxBattleTime)
-            {
-                EndBattle();
-            }
-
-            // Detect and process combat collisions
+            EliminateStrays();
             ProcessCombatCollisions();
+
+            bool teamEliminated = agentsByTeam[0].Count == 0 || agentsByTeam[1].Count == 0;
+            if (teamEliminated || Time.time - battleStartTime > maxBattleTime)
+            {
+                EndBattle();
+            }
+        }
+
+        /// <summary>Eliminates the Marios that wandered far outside the arena.</summary>
+        private void EliminateStrays()
+        {
+            if (arenaCenter == null) return;
+
+            foreach (var team in agentsByTeam)
+            {
+                foreach (var agent in team.ToArray())
+                {
+                    if (Vector3.Distance(agent.transform.position, arenaCenter.position) > arenaRadius * 2f)
+                    {
+                        agent.AddReward(-5f);
+                        EliminateAgent(agent);
+                    }
+                }
+            }
         }
 
         private void EnsureAllMeshColliders()
@@ -162,7 +157,7 @@ namespace ParkourRL
                 }
             }
 
-            // Obter material base
+            // Base material
             Material matBase = baseMarioMaterial;
             if (matBase == null)
             {
@@ -176,7 +171,7 @@ namespace ParkourRL
                 }
             }
 
-            // Spawnar Time A (Red)
+            // Team A (red)
             Material matA = (teamAMaterial != null) ? teamAMaterial : matBase;
             for (int i = 0; i < marioPerTeam; i++)
             {
@@ -184,7 +179,7 @@ namespace ParkourRL
                 SpawnMario(0, i, spawnPos, teamAColor, matA);
             }
 
-            // Spawnar Time B (Blue)
+            // Team B (blue)
             Material matB = (teamBMaterial != null) ? teamBMaterial : matBase;
             for (int i = 0; i < marioPerTeam; i++)
             {
@@ -192,20 +187,19 @@ namespace ParkourRL
                 SpawnMario(1, i, spawnPos, teamBColor, matB);
             }
 
-            // Conectar agentes e rivals
-            foreach (var agent in agentsByTeam[0])
+            // Teammates and rivals
+            for (int t = 0; t < 2; t++)
             {
-                agent.SetTeammates(agentsByTeam[0]);
-                agent.SetRivals(agentsByTeam[1]);
+                foreach (var agent in roster[t])
+                {
+                    agent.SetTeammates(roster[t]);
+                    agent.SetRivals(roster[1 - t]);
+                }
             }
 
-            foreach (var agent in agentsByTeam[1])
-            {
-                agent.SetTeammates(agentsByTeam[1]);
-                agent.SetRivals(agentsByTeam[0]);
-            }
-
-            Debug.Log($"[TeamBattleEnv] Batalha iniciada! Time A (Red): {marioPerTeam} | Time B (Blue): {marioPerTeam}");
+            battleStartTime = Time.time;
+            battleActive = true;
+            Debug.Log($"[TeamBattleEnv] Battle started: {marioPerTeam} vs {marioPerTeam}");
         }
 
         private Vector3 GetSpawnPosition(Transform[] spawnPoints, int index)
@@ -228,7 +222,7 @@ namespace ParkourRL
             marioObj.SetActive(false);
             marioObj.transform.position = spawnPos;
 
-            // Agente de batalha em time
+            // The agent
             TeamBattleAgent agent = marioObj.AddComponent<TeamBattleAgent>();
             agent.teamId = teamId;
             agent.teamColor = teamColor;
@@ -236,33 +230,24 @@ namespace ParkourRL
             agent.maxHealth = marioHealth;
 
             // Input provider
-            MarioInputProvider inputProvider = marioObj.AddComponent<MarioInputProvider>();
+            marioObj.AddComponent<MarioInputProvider>();
 
-            // SM64Mario com material colorido por time
+            // SM64Mario with a team-colored material
             SM64Mario sm64Mario = marioObj.AddComponent<SM64Mario>();
             if (matBase != null)
             {
                 Material teamMat = new Material(matBase);
                 teamMat.name = $"MarioMat_Team{teamName}_{indexInTeam}";
 
-                // Detectar se estamos usando um material customizado (teamAMaterial/teamBMaterial)
-                bool isCustomMaterial = (teamId == 0 && teamAMaterial != null) || (teamId == 1 && teamBMaterial != null);
-
-                // Sempre usar useCustomTexture=true para que SM64Mario.OnEnable()
-                // nao sobrescreva _MainTex com a textura nativa do Mario.
+                // Keep SM64Mario.OnEnable() from overwriting _MainTex with Mario's own texture
                 sm64Mario.useCustomTexture = true;
-                sm64Mario.tintColor = Color.white; // nao alterar vertex colors nativas
+                sm64Mario.tintColor = Color.white; // keep the native vertex colors
 
-                if (isCustomMaterial)
+                bool isCustomMaterial = (teamId == 0 && teamAMaterial != null) || (teamId == 1 && teamBMaterial != null);
+                if (!isCustomMaterial)
                 {
-                    // Material customizado: respeitar sua textura
-                    // Nada a fazer, a textura do material ja esta configurada
-                }
-                else
-                {
-                    // Sem material customizado: criar textura da cor do time e aplicar no corpo inteiro
-                    // O shader faz lerp(vertexColor, textureColor, textureAlpha). Se alpha=1, usa 100% textura.
-                    // Criamos uma textura 2x2 da cor do time para garantir cor uniforme.
+                    // Without a custom material, paint the whole body with the team color: the
+                    // shader lerps from the vertex color to the texture by the texture alpha.
                     Texture2D teamTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
                     teamTex.SetPixel(0, 0, teamColor);
                     teamTex.SetPixel(0, 1, teamColor);
@@ -271,25 +256,13 @@ namespace ParkourRL
                     teamTex.Apply();
                     teamMat.mainTexture = teamTex;
                     teamMat.SetTexture("_MainTex", teamTex);
-                    teamMat.color = Color.white; // deixar tint neutro, a cor vem da textura
+                    teamMat.color = Color.white; // neutral tint, the color comes from the texture
                 }
 
                 var materialField = typeof(SM64Mario).GetField("material",
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                 if (materialField != null)
                     materialField.SetValue(sm64Mario, teamMat);
-
-                // O OnEnable() do SM64Mario ja rodou e criou o MeshRenderer com o material original.
-                // Precisamos atualizar o MeshRenderer filho diretamente para que a cor/textura novas sejam aplicadas.
-                Transform rendererChild = marioObj.transform.Find("MARIO");
-                if (rendererChild != null)
-                {
-                    MeshRenderer mr = rendererChild.GetComponent<MeshRenderer>();
-                    if (mr != null && teamMat != null)
-                    {
-                        mr.material = teamMat;
-                    }
-                }
             }
 
             // Collider for combat detection
@@ -297,7 +270,7 @@ namespace ParkourRL
             combatCollider.radius = 1.5f;
             combatCollider.isTrigger = true;
 
-            // Behavior Parameters (forcar em runtime para evitar inconsistencias da cena/prefab)
+            // Behavior Parameters, set at runtime so the scene or prefab cannot disagree
             var bp = marioObj.GetComponent<Unity.MLAgents.Policies.BehaviorParameters>();
             if (bp == null)
             {
@@ -310,16 +283,16 @@ namespace ParkourRL
             bp.BrainParameters.NumStackedVectorObservations = 1;
             bp.BrainParameters.ActionSpec = new Unity.MLAgents.Actuators.ActionSpec(2, new int[] { 2, 2, 2 });
 
-            // Sempre configurar TeamId em runtime (varia por time)
+            // Team id differs per team
             bp.TeamId = teamId;
-            // Warm-start model
+            // Optional model for inference without a trainer
             TryResolveWarmStartModel();
             if (useWarmStartModel && warmStartModel != null)
             {
                 bp.Model = warmStartModel;
             }
 
-            // Decision Requester (esperado no prefab, fallback se ausente)
+            // Decision Requester
             var dr = marioObj.GetComponent<Unity.MLAgents.DecisionRequester>();
             if (dr == null)
             {
@@ -329,15 +302,9 @@ namespace ParkourRL
             }
 
             marioObj.SetActive(true);
+            roster[teamId].Add(agent);
             agentsByTeam[teamId].Add(agent);
-
-            // Registrar agente no grupo MA-POCA do seu time
-            if (teamGroups != null && teamGroups[teamId] != null)
-            {
-                teamGroups[teamId].RegisterAgent(agent);
-            }
-
-            Debug.Log($"[TeamBattleEnv] Mario Team{teamName}_{indexInTeam} spawnado em {spawnPos}");
+            teamGroups[teamId].RegisterAgent(agent);
         }
 
         /// <summary>
@@ -345,249 +312,146 @@ namespace ParkourRL
         /// </summary>
         private void ProcessCombatCollisions()
         {
-            // Criar copias das listas para evitar InvalidOperationException
-            // caso DealDamage -> EliminateAgent remova um agente da lista original
+            // Copies, because DealDamage can remove eliminated agents from the lists
             List<TeamBattleAgent> teamA = new List<TeamBattleAgent>(agentsByTeam[0]);
             List<TeamBattleAgent> teamB = new List<TeamBattleAgent>(agentsByTeam[1]);
 
-            // Team A atacando Team B
-            foreach (var attacker in teamA)
-            {
-                if (attacker == null || !attacker.isActiveAndEnabled) continue;
+            ProcessAttacks(teamA, teamB);
+            ProcessAttacks(teamB, teamA);
+        }
 
-                foreach (var defender in teamB)
+        private void ProcessAttacks(List<TeamBattleAgent> attackers, List<TeamBattleAgent> defenders)
+        {
+            foreach (var attacker in attackers)
+            {
+                if (!IsFighting(attacker)) continue;
+
+                foreach (var defender in defenders)
                 {
-                    if (defender == null || !defender.isActiveAndEnabled) continue;
+                    if (!IsFighting(defender)) continue;
 
                     // Check distance for possible impact
                     float dist = Vector3.Distance(attacker.transform.position, defender.transform.position);
-                    if (dist < 2.5f) // Impact distance
+                    if (attacker.lastKickPressed && dist < 2f)
                     {
-                        if (attacker.lastKickPressed && dist < 2f)
-                        {
-                            DealDamage(defender, kickDamage, attacker);
-                            attacker.lastKickPressed = false; // Resetar para evitar dano multiplo
-                        }
-                        if (attacker.lastStompPressed && dist < 2.5f)
-                        {
-                            DealDamage(defender, stompDamage, attacker);
-                            attacker.lastStompPressed = false; // Resetar para evitar dano multiplo
-                        }
+                        DealDamage(defender, kickDamage, attacker);
+                        attacker.lastKickPressed = false; // one hit per press
                     }
-                }
-            }
-
-            // Team B atacando Team A
-            foreach (var attacker in teamB)
-            {
-                if (attacker == null || !attacker.isActiveAndEnabled) continue;
-
-                foreach (var defender in teamA)
-                {
-                    if (defender == null || !defender.isActiveAndEnabled) continue;
-
-                    float dist = Vector3.Distance(attacker.transform.position, defender.transform.position);
-                    if (dist < 2.5f)
+                    if (attacker.lastStompPressed && dist < 2.5f)
                     {
-                        if (attacker.lastKickPressed && dist < 2f)
-                        {
-                            DealDamage(defender, kickDamage, attacker);
-                            attacker.lastKickPressed = false; // Resetar para evitar dano multiplo
-                        }
-                        if (attacker.lastStompPressed && dist < 2.5f)
-                        {
-                            DealDamage(defender, stompDamage, attacker);
-                            attacker.lastStompPressed = false; // Resetar para evitar dano multiplo
-                        }
+                        DealDamage(defender, stompDamage, attacker);
+                        attacker.lastStompPressed = false; // one hit per press
                     }
                 }
             }
         }
 
+        private static bool IsFighting(TeamBattleAgent agent)
+        {
+            return agent != null && agent.isActiveAndEnabled && agent.currentHealth > 0;
+        }
+
         /// <summary>
-        /// Aplica dano a um agente
+        /// Applies damage to an agent
         /// </summary>
         public void DealDamage(TeamBattleAgent defender, float damage, TeamBattleAgent attacker)
         {
-            if (defender == null || !defender.isActiveAndEnabled) return;
+            if (!IsFighting(defender)) return;
 
             defender.TakeDamage(damage);
+            attacker.AddReward(0.5f); // small reward for landing a hit
 
-            // Recompensa para o atacante
-            if (attacker != null)
-            {
-                attacker.AddReward(0.5f); // Pequena recompensa por atingir
-            }
-
-            // Aplicar knockback
             Vector3 knockbackDir = (defender.transform.position - attacker.transform.position).normalized;
             defender.ApplyKnockback(knockbackDir * knockbackForce);
 
-            // Verificar se foi eliminado
             if (defender.currentHealth <= 0)
             {
                 EliminateAgent(defender);
             }
-
-            Debug.Log($"[TeamBattle] Mario Team{(defender.teamId == 0 ? 'A' : 'B')} recebeu {damage} de dano!");
         }
 
         /// <summary>
-        /// Remove um agente da batalha (foi eliminado)
+        /// Removes an eliminated agent from the battle
         /// </summary>
         public void EliminateAgent(TeamBattleAgent agent)
         {
-            if (agent == null) return;
-
-            Debug.Log($"[TeamBattle] Mario Team{(agent.teamId == 0 ? 'A' : 'B')} foi eliminado!");
-
             int teamId = agent.teamId;
-            agentsByTeam[teamId].Remove(agent);
+            if (!agentsByTeam[teamId].Remove(agent)) return;
 
-            // Recompensa de time: eliminar inimigo beneficia TODO o time adversario
-            int enemyTeamId = 1 - teamId;
-            if (teamGroups != null && teamGroups[enemyTeamId] != null)
-            {
-                teamGroups[enemyTeamId].AddGroupReward(1.0f); // Group reward por eliminar inimigo
-            }
-
-            // Penalidade individual por morte (ja e suficiente)
+            // Eliminating an enemy rewards the whole opposing team
+            teamGroups[1 - teamId].AddGroupReward(1.0f);
             agent.AddReward(-2f);
-            agent.EndEpisode();
 
-            // Desregistrar do grupo MA-POCA antes de destruir
-            if (teamGroups != null && teamGroups[teamId] != null)
+            // Deactivating ends this agent's trajectory and takes it out of the group, and MA-POCA
+            // still credits it with what the team does later. The last member of a team stays
+            // active until EndBattle, so that the defeat reaches the group.
+            if (agentsByTeam[teamId].Count > 0)
             {
-                teamGroups[teamId].UnregisterAgent(agent);
+                agent.gameObject.SetActive(false);
             }
-
-            // Desativar imediatamente para que outros agentes nao tentem acessar
-            agent.gameObject.SetActive(false);
-            // Destroy after a delay for cleanup
-            Destroy(agent.gameObject, 0.2f);
         }
 
         /// <summary>
-        /// Finaliza a batalha e distribui recompensas
+        /// Ends the battle, distributes the team rewards and starts the next one
         /// </summary>
         private void EndBattle()
         {
-            if (!battleActive) return;
             battleActive = false;
 
-            // Determinar vencedor
-            int teamACount = agentsByTeam[0].FindAll(a => a != null && a.isActiveAndEnabled).Count;
-            int teamBCount = agentsByTeam[1].FindAll(a => a != null && a.isActiveAndEnabled).Count;
-
+            int survivorsA = agentsByTeam[0].Count;
+            int survivorsB = agentsByTeam[1].Count;
             float timeElapsed = Time.time - battleStartTime;
 
-            if (teamACount > teamBCount)
+            if (survivorsA == survivorsB)
             {
-                // Time A venceu: group reward para TODO o time (inclusive agentes ja eliminados via MA-POCA)
-                if (teamGroups[0] != null)
-                {
-                    teamGroups[0].AddGroupReward(10f + (maxBattleTime - timeElapsed) * 0.25f);
-                    teamGroups[0].EndGroupEpisode();
-                }
-                if (teamGroups[1] != null)
-                {
-                    teamGroups[1].AddGroupReward(-3f);
-                    teamGroups[1].EndGroupEpisode();
-                }
-                Debug.Log($"[TeamBattle] Time A VENCEU! Tempo: {timeElapsed:F1}s");
-            }
-            else if (teamBCount > teamACount)
-            {
-                // Time B venceu
-                if (teamGroups[1] != null)
-                {
-                    teamGroups[1].AddGroupReward(10f + (maxBattleTime - timeElapsed) * 0.25f);
-                    teamGroups[1].EndGroupEpisode();
-                }
-                if (teamGroups[0] != null)
-                {
-                    teamGroups[0].AddGroupReward(-3f);
-                    teamGroups[0].EndGroupEpisode();
-                }
-                Debug.Log($"[TeamBattle] Time B VENCEU! Tempo: {timeElapsed:F1}s");
+                teamGroups[0].AddGroupReward(2f);
+                teamGroups[1].AddGroupReward(2f);
+                Debug.Log($"[TeamBattle] Draw after {timeElapsed:F1}s");
             }
             else
             {
-                // Empate
-                if (teamGroups[0] != null)
-                {
-                    teamGroups[0].AddGroupReward(2f);
-                    teamGroups[0].EndGroupEpisode();
-                }
-                if (teamGroups[1] != null)
-                {
-                    teamGroups[1].AddGroupReward(2f);
-                    teamGroups[1].EndGroupEpisode();
-                }
-                Debug.Log($"[TeamBattle] EMPATE! Tempo: {timeElapsed:F1}s");
+                int winner = survivorsA > survivorsB ? 0 : 1;
+                teamGroups[winner].AddGroupReward(10f + Mathf.Max(0f, maxBattleTime - timeElapsed) * 0.25f);
+                teamGroups[1 - winner].AddGroupReward(-3f);
+                Debug.Log($"[TeamBattle] Team {(winner == 0 ? 'A' : 'B')} won after {timeElapsed:F1}s");
             }
 
-            // End remaining individual episodes (agents still alive)
-            foreach (var team in agentsByTeam)
-            {
-                foreach (var agent in team)
-                {
-                    if (agent != null && agent.isActiveAndEnabled)
-                    {
-                        agent.EndEpisode();
-                    }
-                }
-            }
-
-            // Reiniciar batalha
-            Invoke(nameof(ResetBattle), 2f);
+            teamGroups[0].EndGroupEpisode();
+            teamGroups[1].EndGroupEpisode();
+            ResetBattle();
         }
 
         private void ResetBattle()
         {
-            // Destruir todos os GameObjects dos agents antigos e limpar grupos MA-POCA
+            // The next episode has already started, so respawn right away, reusing the agents.
             for (int t = 0; t < 2; t++)
             {
-                // Desregistrar todos os agentes do grupo MA-POCA um por um
-                if (teamGroups[t] != null)
-                {
-                    foreach (var agent in agentsByTeam[t])
-                    {
-                        if (agent != null)
-                            teamGroups[t].UnregisterAgent(agent);
-                    }
-                }
-
-                foreach (var agent in agentsByTeam[t])
-                {
-                    if (agent != null && agent.gameObject != null)
-                    {
-                        Destroy(agent.gameObject);
-                    }
-                }
+                Transform[] spawnPoints = t == 0 ? teamASpawnPoints : teamBSpawnPoints;
                 agentsByTeam[t].Clear();
+
+                for (int i = 0; i < roster[t].Count; i++)
+                {
+                    TeamBattleAgent agent = roster[t][i];
+                    Vector3 spawnPos = GetSpawnPosition(spawnPoints, i);
+
+                    if (agent.gameObject.activeSelf)
+                    {
+                        agent.GetComponent<SM64Mario>().Teleport(spawnPos);
+                    }
+                    else
+                    {
+                        agent.transform.position = spawnPos;
+                        agent.gameObject.SetActive(true);
+                    }
+
+                    agent.ResetForBattle();
+                    teamGroups[t].RegisterAgent(agent);
+                    agentsByTeam[t].Add(agent);
+                }
             }
 
-            battleActive = true;
             battleStartTime = Time.time;
-            SpawnAllMarios();
-        }
-
-        /// <summary>
-        /// Retorna teammates de um agente
-        /// </summary>
-        public List<TeamBattleAgent> GetTeammates(TeamBattleAgent agent)
-        {
-            return agentsByTeam[agent.teamId];
-        }
-
-        /// <summary>
-        /// Retorna inimigos de um agente
-        /// </summary>
-        public List<TeamBattleAgent> GetRivals(TeamBattleAgent agent)
-        {
-            int enemyTeamId = 1 - agent.teamId;
-            return agentsByTeam[enemyTeamId];
+            battleActive = true;
         }
 
         /// <summary>
@@ -601,7 +465,7 @@ namespace ParkourRL
 
         void OnDrawGizmosSelected()
         {
-            // Desenhar zonas de spawn
+            // Spawn areas
             if (teamASpawnPoints != null)
             {
                 Gizmos.color = Color.red;
@@ -622,7 +486,7 @@ namespace ParkourRL
                 }
             }
 
-            // Desenhar limite da arena
+            // Arena bounds
             if (arenaCenter != null)
             {
                 Gizmos.color = Color.yellow;

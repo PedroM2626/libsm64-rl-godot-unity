@@ -1,6 +1,8 @@
 @echo off
-REM Faster training - without modifying physics or agent
-REM Optimizations: no_graphics, larger batch_size, quality_level=0
-
-SET PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
-C:\Users\pedro\AppData\Roaming\Python\Python314\Scripts\mlagents-learn.exe Assets/ParkourRL/Config/mario_parkour_fast.yaml --run-id=marioV2_fast --force
+REM Faster PPO preset (see the config file) for the ParkourTraining scene.
+REM Extra arguments go to mlagents-learn, e.g. --resume or --force.
+cd /d "%~dp0"
+set "PYTHON=%~dp0venv_mlagents\Scripts\python.exe"
+if not exist "%PYTHON%" set "PYTHON=python"
+"%PYTHON%" -m mlagents.trainers.learn Assets/ParkourRL/Config/mario_parkour_fast.yaml --run-id=mario_parkour_fast %*
+pause

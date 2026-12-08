@@ -1,6 +1,8 @@
+# Alternative to config/team_battle_poca.yaml with smaller batches and more entropy.
+# The trainer must be poca: the win/loss signal is a group reward, which PPO ignores.
 behaviors:
   MarioTeamBattle:
-    trainer_type: ppo
+    trainer_type: poca
 
     hyperparameters:
       batch_size: 1024
@@ -21,11 +23,6 @@ behaviors:
       extrinsic:
         gamma: 0.99
         strength: 1.0
-      curiosity:
-        gamma: 0.99
-        strength: 0.01
-        encoding_size: 128
-        learning_rate: 0.0003
 
     # Self-play for team competition
     self_play:
