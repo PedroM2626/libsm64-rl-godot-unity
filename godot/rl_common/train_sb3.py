@@ -166,6 +166,7 @@ def main(argv: Optional[List[str]] = None, default_scene: Optional[str] = None):
         if args.onnx_export_path is not None:
             path_onnx = pathlib.Path(args.onnx_export_path).with_suffix(".onnx")
             print("Exporting onnx to: " + os.path.abspath(path_onnx))
+            path_onnx.parent.mkdir(parents=True, exist_ok=True)
             export_model_as_onnx(model, str(path_onnx))
 
     def handle_model_save(model):
@@ -210,8 +211,9 @@ def main(argv: Optional[List[str]] = None, default_scene: Optional[str] = None):
             print("Exception while closing env: ", e)
 
     def cleanup(model):
-        handle_onnx_export(model)
+        # The model first: it must survive a failing ONNX export.
         handle_model_save(model)
+        handle_onnx_export(model)
         close_env()
 
     if args.resume_model_path is None:
