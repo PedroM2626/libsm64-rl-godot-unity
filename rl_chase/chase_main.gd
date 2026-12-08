@@ -2,6 +2,7 @@ extends Node3D
 
 const ChaseEnv = preload("res://rl_chase/chase_env.gd")
 const SyncScript = preload("res://addons/godot_rl_agents/sync.gd")
+const RLArena = preload("res://rl_common/rl_arena.gd")
 
 @export var time_scale := 1.0
 @export var num_envs := 4
@@ -48,6 +49,7 @@ func _setup_envs() -> void:
 
 func _finish_env_setup() -> void:
 	# 2. Load all static surfaces AT ONCE so internal C++ floor triangles don't get corrupted
+	RLArena.prepare(self)
 	base_env.get_node("LibSM64StaticSurfacesHandler").load_static_surfaces()
 
 	# 3. Create all Marios

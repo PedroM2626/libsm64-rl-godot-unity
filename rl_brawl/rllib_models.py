@@ -4,8 +4,6 @@ from ray.rllib.utils.framework import try_import_torch
 
 torch, nn = try_import_torch()
 
-_DEBUG_COUNTER = 0
-
 
 class CentralCriticModel(TorchModelV2, nn.Module):
     """MAPPO-style central critic using global state for value and local obs for policy."""
@@ -20,8 +18,8 @@ class CentralCriticModel(TorchModelV2, nn.Module):
         if "obs" not in orig_space.spaces or "state" not in orig_space.spaces:
             raise ValueError("Expected Dict obs space with 'obs' and 'state' keys")
 
-        obs_size = orig_space.spaces["obs"].shape[0]  # 68
-        state_size = orig_space.spaces["state"].shape[0]  # 54
+        obs_size = orig_space.spaces["obs"].shape[0]  # 64 with 4 enemy and 2 ally slots
+        state_size = orig_space.spaces["state"].shape[0]  # 54 with 6 agents
         self._obs_size = obs_size
         self._state_size = state_size
 
@@ -40,8 +38,6 @@ class CentralCriticModel(TorchModelV2, nn.Module):
         self._value_out = None
 
     def forward(self, input_dict, state, seq_lens):
-        global _DEBUG_COUNTER
-
         obs_raw = input_dict["obs"]
 
         # Determine if obs is a dict (unprocessed) or flat tensor (preprocessed)
@@ -53,13 +49,6 @@ class CentralCriticModel(TorchModelV2, nn.Module):
             obs_tensor = obs_raw[:, :self._obs_size]
             state_tensor = obs_raw[:, self._obs_size:self._obs_size + self._state_size]
 
-        if _DEBUG_COUNTER < 3:
-            _DEBUG_COUNTER += 1
-            print(f"[CentralCriticModel] obs_raw type={type(obs_raw).__name__}, "
-                  f"obs_tensor shape={obs_tensor.shape}, "
-                  f"state_tensor shape={state_tensor.shape}")
-            print(f"[CentralCriticModel] obs_tensor[:3]={obs_tensor[0, :3].tolist()}")
-
         # FullyConnectedNetwork.forward() reads input_dict["obs_flat"],
         # so we must set it explicitly to the correct sub-observation.
         policy_in = {"obs": obs_tensor, "obs_flat": obs_tensor}
@@ -67,17 +56,6 @@ class CentralCriticModel(TorchModelV2, nn.Module):
 
         policy_out, _ = self.policy_model(policy_in, state, seq_lens)
         value_out, _ = self.value_model(value_in, state, seq_lens)
-
-        if _DEBUG_COUNTER <= 3:
-            print(f"[CentralCriticModel] policy_out shape={policy_out.shape}, "
-                  f"min={policy_out.min().item():.6f}, max={policy_out.max().item():.6f}")
-            # Check for -inf in log_std positions (odd indices)
-            log_std_vals = policy_out[:, 1::2]
-            exp_log_std = torch.exp(log_std_vals)
-            print(f"[CentralCriticModel] log_std range=[{log_std_vals.min().item():.6f}, "
-                  f"{log_std_vals.max().item():.6f}], "
-                  f"exp(log_std) range=[{exp_log_std.min().item():.6f}, "
-                  f"{exp_log_std.max().item():.6f}]")
 
         self._value_out = value_out.squeeze(1)
         return policy_out, state

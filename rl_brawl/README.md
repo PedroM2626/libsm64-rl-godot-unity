@@ -16,13 +16,15 @@ Open the environment scene and edit the exported TeamConfig array:
 
 Other useful settings are in brawl_env.gd:
 - attack_range, attack_cooldown, damage_wedges
-- max_episode_steps
+- max_episode_steps (physics frames, 60 per second of game time)
 - max_enemies_observed, max_allies_observed
 
 ## Training command example
-Use the Python venv and a release export of the project:
+From the repository root, with the virtualenv active and a release export of the project:
 
-c:/Users/pedro/Downloads/libsm64-godot-master/.venv311/Scripts/python.exe rl_brawl/train.py --env_path "C:/path/to/BrawlBuild.exe" --n_parallel 4 --speedup 8 --timesteps 1000000 --experiment_dir "logs/brawl" --experiment_name "brawl_run1"
+```bash
+python rl_brawl/train.py --env_path "C:/path/to/BrawlBuild.exe" --n_parallel 4 --speedup 8 --timesteps 1000000 --experiment_dir "logs/brawl" --experiment_name "brawl_run1"
+```
 
 ## RLlib (multi-agent, team policies)
 See `rl_brawl/README.rllib.md` for MAPPO/RLlib training steps and config.

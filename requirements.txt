@@ -1,14 +1,13 @@
-# SB3 >= 2.5 reescreveu o VecVideoRecorder para a API do gymnasium 1.x
-# (RecordVideo), de modo que NAO e mais necessario o patch manual descrito
-# em SB3_COMPATIBILITY_FIX.md (comentar o import no venv). Verificado:
-# `from stable_baselines3.common.vec_env import VecVideoRecorder` importa
-# sem erro com este pin.
-stable-baselines3==2.9.0
-gymnasium==1.3.0
+# Stack de treino com Stable-Baselines3 (Python 3.11).
+# godot-rl 0.8.2 exige stable-baselines3<=2.4.0 e gymnasium<=1.0.0; subir
+# qualquer um dos dois sem trocar o godot-rl torna a instalacao impossivel.
+stable-baselines3==2.4.0
+gymnasium==1.0.0
 shimmy>=2.0.0
 godot-rl==0.8.2
 tensorboard==2.16.2
-numpy>=1.26
-ray[rllib]
-pettingzoo
-pyyaml
+# tensorboard 2.16 nao funciona com numpy 2.
+numpy>=1.26,<2
+# A partir do torch 2.9 o torch.onnx.export usa por padrao outro exportador,
+# que o exportador ONNX do godot-rl 0.8.2 nao foi escrito para usar.
+torch>=2.3,<2.9

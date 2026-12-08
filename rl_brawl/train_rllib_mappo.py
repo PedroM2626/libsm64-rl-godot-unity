@@ -18,10 +18,9 @@ import ray
 import yaml
 from ray import tune
 from ray.tune import RunConfig, CheckpointConfig
-from ray.rllib.algorithms.algorithm import Algorithm
 from ray.rllib.env.wrappers.pettingzoo_env import ParallelPettingZooEnv
 from ray.rllib.models import ModelCatalog
-from ray.rllib.policy.policy import PolicySpec
+from ray.rllib.policy.policy import Policy, PolicySpec
 
 # Add repository root to path for local imports
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -53,12 +52,25 @@ def build_policy_names(num_teams: int, team_size: int, num_envs: int) -> list:
     return per_env * num_envs
 
 
+def export_policies(checkpoint_dir: str, export_dir: str) -> None:
+    """Export every policy of an algorithm checkpoint to ONNX.
+
+    Only the policies are loaded. Restoring the whole Algorithm would create a new
+    environment and wait for a Godot connection that no longer exists.
+    """
+    for policy_name, policy in Policy.from_checkpoint(checkpoint_dir).items():
+        export_path = os.path.join(export_dir, f"{policy_name}_onnx")
+        policy.export_model(export_path, onnx=12)
+        print(f"Saving onnx policy to {pathlib.Path(export_path).resolve()}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--config_file", default=os.path.join(SCRIPT_DIR, "rllib_config.yaml"), type=str)
     parser.add_argument("--restore", default=None, type=str)
     parser.add_argument("--experiment_dir", default="logs/rllib", type=str)
     parser.add_argument("--experiment_name", default="brawl_mappo", type=str)
+    parser.add_argument("--ray_temp_dir", default=None, type=str, help="Defaults to Ray's own temp dir")
     parser.add_argument("--timesteps", default=None, type=int)
     # Brawl team configuration (must match the Godot scene)
     parser.add_argument("--num_teams", default=2, type=int, help="Number of teams (must match Godot scene)")
@@ -79,31 +91,6 @@ if __name__ == "__main__":
     # With num_workers=0, only the local worker (worker_index=0) runs.
     # Port = 0 * 1 + 0 + 11008 = 11008 (DEFAULT_PORT), matching Godot's default.
     env_name = "godot"
-
-    def _patch_godot_obs_spaces(pz_env):
-        """Patch the GDRLPettingZooEnv observation spaces from Box(-1,1) to Box(-inf,inf).
-
-        GodotEnv hardcodes obs space bounds to [-1, 1] but BrawlAgent returns raw
-        positions/velocities that exceed that range. We patch the spaces BEFORE
-        wrapping with ParallelPettingZooEnv so it picks up the correct bounds.
-        """
-        from gymnasium import spaces as gym_spaces
-        for i, agent_name in enumerate(pz_env.possible_agents):
-            old_space = pz_env.observation_spaces[agent_name]
-            if isinstance(old_space, gym_spaces.Dict):
-                new_subspaces = {}
-                for k, sub in old_space.spaces.items():
-                    if isinstance(sub, gym_spaces.Box):
-                        new_subspaces[k] = gym_spaces.Box(
-                            low=-np.inf, high=np.inf,
-                            shape=sub.shape, dtype=np.float32,
-                        )
-                    else:
-                        new_subspaces[k] = sub
-                pz_env.observation_spaces[agent_name] = gym_spaces.Dict(new_subspaces)
-        # Clear the lru_cache on observation_space() so it returns the patched spaces
-        if hasattr(pz_env.observation_space, 'cache_clear'):
-            pz_env.observation_space.cache_clear()
 
     class NumpyObsParallelEnv(ParallelPettingZooEnv):
         """Wraps ParallelPettingZooEnv to convert list observations to numpy arrays.
@@ -133,7 +120,6 @@ if __name__ == "__main__":
         seed = index
         if is_multiagent:
             pz_env = GDRLPettingZooEnv(config=env_config, port=port, seed=seed)
-            _patch_godot_obs_spaces(pz_env)
             return NumpyObsParallelEnv(pz_env)
         else:
             from godot_rl.wrappers.ray_wrapper import RayVectorGodotEnv
@@ -168,8 +154,10 @@ if __name__ == "__main__":
     exp["config"]["enable_env_runner_and_connector_v2"] = False
 
     # ---- Initialize Ray and run training ----
+    # Ray nests long file names under its temp dir. Keeping it inside the project
+    # can exceed the 260 character path limit of Windows, so use Ray's default.
     ray.init(
-        _temp_dir=os.path.abspath(os.path.join(args.experiment_dir, "ray_tmp")),
+        _temp_dir=os.path.abspath(args.ray_temp_dir) if args.ray_temp_dir else None,
         ignore_reinit_error=True,
     )
 
@@ -204,19 +192,10 @@ if __name__ == "__main__":
     # ---- ONNX export ----
     if result is not None:
         try:
-            checkpoint = result.get_best_result().checkpoint
-            if checkpoint:
-                result_path = result.get_best_result().path
-                ppo = Algorithm.from_checkpoint(checkpoint)
-                if is_multiagent:
-                    for policy_name in unique_policies:
-                        export_path = os.path.join(result_path, "onnx_export", f"{policy_name}_onnx")
-                        ppo.get_policy(policy_name).export_model(export_path, onnx=12)
-                        print(f"Saving onnx policy to {pathlib.Path(export_path).resolve()}")
-                else:
-                    export_path = os.path.join(result_path, "onnx_export", "single_agent_policy_onnx")
-                    ppo.get_policy().export_model(export_path, onnx=12)
-                    print(f"Saving onnx policy to {pathlib.Path(export_path).resolve()}")
+            best = result.get_best_result()
+            if best.checkpoint:
+                with best.checkpoint.as_directory() as checkpoint_dir:
+                    export_policies(checkpoint_dir, os.path.join(best.path, "onnx_export"))
             else:
                 print("No checkpoint found. Skipping ONNX export.")
         except Exception as e:

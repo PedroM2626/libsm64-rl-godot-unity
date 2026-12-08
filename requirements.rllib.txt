@@ -1,0 +1,8 @@
+# MAPPO com RLlib (rl_brawl/train_rllib_mappo.py). Use um venv separado do SB3.
+-r requirements.txt
+# Ultima versao do Ray que aceita o gymnasium==1.0.0 exigido pelo godot-rl 0.8.2.
+ray[rllib]==2.48.0
+# O pip nao percebe, mas os pyarrow novos exigem numpy 2 e quebram o import do ray.tune.
+pyarrow==15.0.2
+pettingzoo
+pyyaml

@@ -35,16 +35,24 @@ func init_sm64() -> void:
 		mario.apply_team_appearance()
 
 func _physics_process(_delta: float) -> void:
-	if _resetting:
+	if _resetting or agents.is_empty():
+		return
+
+	if _any_agent_needs_reset():
+		# Requested by the trainer or the HUD; the time limit is handled below.
+		for agent in agents:
+			agent.discard_episode()
+		_reset_all()
 		return
 
 	_episode_steps += 1
+	_handle_falls()
 	_handle_attacks()
 
 	if _should_end_episode():
-		_request_reset()
-
-	if _any_agent_needs_reset():
+		# Everyone finishes together, including the agents that are already dead.
+		for agent in agents:
+			agent.done = true
 		_reset_all()
 
 func get_team_count() -> int:
@@ -56,14 +64,10 @@ func get_global_state() -> Array:
 	var team_count = max(1, teams.size())
 	for agent in sorted_agents:
 		if agent and agent.mario and not agent.is_dead:
-			var pos = agent.mario.global_position
-			var vel = agent.mario.velocity
-			state.append(pos.x)
-			state.append(pos.y)
-			state.append(pos.z)
-			state.append(vel.x)
-			state.append(vel.y)
-			state.append(vel.z)
+			# Relative to this arena, so every environment copy produces the same values.
+			var pos = agent.mario.global_position - global_position
+			state.append_array(MarioAgent.scaled_vector(pos, MarioAgent.POSITION_SCALE))
+			state.append_array(MarioAgent.scaled_vector(agent.mario.velocity, MarioAgent.VELOCITY_SCALE))
 			state.append(float(agent.mario.health_wedges) / 8.0)
 			state.append(1.0)
 			state.append(float(agent.team_id) / float(max(1, team_count - 1)))
@@ -155,7 +159,8 @@ func _spawn_teams() -> void:
 			agent.attack_cooldown = attack_cooldown
 			agent.max_enemies_observed = max_enemies_observed
 			agent.max_allies_observed = max_allies_observed
-			agent.reset_after = max_episode_steps
+			# This node ends the match for all agents: their own limit must never fire first.
+			agent.reset_after = max_episode_steps * 2
 			agent.start_pos = spawn_pos
 			add_child(agent)
 
@@ -170,6 +175,12 @@ func _get_spawn_position(team_idx: int, member_idx: int, team_size: int, team_co
 	var offset = Vector3(cos(member_angle) * team_spread_radius, 0.0, sin(member_angle) * team_spread_radius)
 	var jitter = Vector3(randf_range(-respawn_jitter, respawn_jitter), 0.0, randf_range(-respawn_jitter, respawn_jitter))
 	return team_center + offset + jitter
+
+func _handle_falls() -> void:
+	for agent in agents:
+		if not agent.is_dead and agent.mario.global_position.y < MarioAgent.FALL_HEIGHT:
+			agent.mario.kill()
+			agent.register_death()
 
 func _handle_attacks() -> void:
 	for agent in agents:
@@ -233,11 +244,6 @@ func _alive_team_count() -> int:
 			continue
 		alive[agent.team_id] = true
 	return alive.size()
-
-func _request_reset() -> void:
-	for agent in agents:
-		agent.done = true
-		agent.needs_reset = true
 
 func _any_agent_needs_reset() -> bool:
 	for agent in agents:

@@ -2,6 +2,7 @@ extends Node3D
 
 const BrawlEnvScene = preload("res://rl_brawl/brawl_env.tscn")
 const SyncScript = preload("res://addons/godot_rl_agents/sync.gd")
+const RLArena = preload("res://rl_common/rl_arena.gd")
 
 @export var time_scale := 1.0
 @export var num_envs := 4
@@ -57,6 +58,7 @@ func _setup_envs() -> void:
 
 func _finish_env_setup() -> void:
 	print("[BrawlMain] _finish_env_setup: loading static surfaces")
+	RLArena.prepare(self)
 	base_env.get_node("LibSM64StaticSurfacesHandler").load_static_surfaces()
 
 	print("[BrawlMain] _finish_env_setup: initializing SM64 for base env")

@@ -61,7 +61,6 @@ func _on_slider_value_changed(val: float) -> void:
 	label_scale_val.text = str(val) + "x"
 
 func _on_button_reset_pressed() -> void:
-	var all_agents = get_tree().get_nodes_in_group("AGENT")
-	for agent in all_agents:
-		if agent.has_method("reset"):
-			agent.reset()
+	# Same path as a reset requested by the trainer.
+	for agent in get_tree().get_nodes_in_group("AGENT"):
+		agent.needs_reset = true
