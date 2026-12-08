@@ -72,9 +72,9 @@ __pycache__/
 
 # Training outputs (local only — never commit runs/checkpoints/logs)
 mlruns/
-models/
-results/
-tensorboard_logs/
+/models/
+/results/
+/tensorboard_logs/
 Builds/
 HybridTrainingData/
 plots/
