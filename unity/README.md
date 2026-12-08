@@ -307,13 +307,10 @@ mlagents-learn config/team_battle_poca.yaml --run-id team_battle_v1
 - **Actions:** 2 continuous and 3 discrete branches.
 - **Individual rewards:** +0.5 for landing a hit, -1 for being hit, -2 for being
   eliminated, -5 more for wandering twice the arena radius away, -0.1 per
-  physics step outside the arena, a small time penalty and up to +0.02 per step
-  for staying near an enemy.
+  physics step outside the arena, 0.05 per meter gained on the nearest enemy (the
+  same is lost when moving away) and a time penalty of about 1.1 at most per battle.
 - **Team rewards:** +1 for each eliminated enemy; at the end the winner gets +10
   plus 0.25 per second left and the loser -3; a draw gives both +2.
-
-Known limitation: the proximity reward adds up over a long battle, so agents may
-learn to stay close to enemies without finishing them.
 
 ### 5. Chase (pursuer against fugitive)
 

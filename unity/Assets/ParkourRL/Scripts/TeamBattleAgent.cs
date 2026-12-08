@@ -38,8 +38,17 @@ namespace ParkourRL
         private List<TeamBattleAgent> teammates = new List<TeamBattleAgent>();
         private List<TeamBattleAgent> rivals = new List<TeamBattleAgent>();
 
+        // Rewards. A battle lasts up to about 3600 physics steps (30 per second), so the time
+        // penalties add up to about 1.1: less than being eliminated (2), otherwise dying early
+        // would pay off.
+        private const float STEP_PENALTY = -0.0001f;
+        private const float IDLE_STEP_PENALTY = -0.0003f;
+        private const float APPROACH_REWARD_PER_METER = 0.05f;
+
         // Tracking
         private Vector3 previousPosition;
+        private float previousRivalDistance;
+        private int previousLivingRivals;
         private float episodeTime;
         private const float MAX_EPISODE_TIME = 120f;
         private RaycastHit[] raycastHitsCache = new RaycastHit[1];
@@ -84,6 +93,7 @@ namespace ParkourRL
             currentHealth = maxHealth;
             episodeTime = 0f;
             previousPosition = transform.position;
+            previousLivingRivals = 0; // no approach reward on the first step
         }
 
         private void ResetControls()
@@ -240,50 +250,26 @@ namespace ParkourRL
             stompPressed = lastStompPressed;
 
             // Camera points in the direction of the nearest enemy
-            TeamBattleAgent nearestRivalForCam = null;
-            float nearestDist = float.MaxValue;
-            foreach (var rival in rivals)
-            {
-                if (rival != null && rival.gameObject.activeInHierarchy && rival.currentHealth > 0)
-                {
-                    float d = Vector3.Distance(transform.position, rival.transform.position);
-                    if (d < nearestDist)
-                    {
-                        nearestDist = d;
-                        nearestRivalForCam = rival;
-                    }
-                }
-            }
-
-            if (nearestRivalForCam != null)
-                LookTowards(nearestRivalForCam.transform.position);
+            TeamBattleAgent nearestRival = FindNearestRival(out float rivalDistance, out int livingRivals);
+            if (nearestRival != null)
+                LookTowards(nearestRival.transform.position);
 
             // ========== REWARDS ==========
             episodeTime += Time.fixedDeltaTime;
             Vector3 currentPos = transform.position;
 
-            // -- Inactivity penalty --
+            // -- Time penalty, larger when standing still --
             float moveDelta = Vector3.Distance(currentPos, previousPosition);
-            float stepPenalty = (moveDelta < 0.05f) ? -0.01f : -0.003f;
-            AddReward(stepPenalty);
+            AddReward(moveDelta < 0.05f ? IDLE_STEP_PENALTY : STEP_PENALTY);
 
-            // -- Reward for staying close to the nearest enemy --
-            float nearestRivalDistance = float.MaxValue;
-            foreach (var rival in rivals)
-            {
-                if (rival != null && rival.gameObject.activeInHierarchy && rival.currentHealth > 0)
-                {
-                    float dist = Vector3.Distance(currentPos, rival.transform.position);
-                    if (dist < nearestRivalDistance)
-                        nearestRivalDistance = dist;
-                }
-            }
-
-            if (nearestRivalDistance < 30f)
-            {
-                // Larger the closer the enemy is (at most 0.02 per step)
-                AddReward((1f - Mathf.Clamp01(nearestRivalDistance / 30f)) * 0.02f);
-            }
+            // -- Reward for closing in on the nearest enemy --
+            // Only the change in distance counts, so moving away costs what approaching earned and
+            // staying close earns nothing. Skipped when an enemy is eliminated, because the
+            // nearest one is then suddenly farther away.
+            if (livingRivals > 0 && livingRivals == previousLivingRivals)
+                AddReward((previousRivalDistance - rivalDistance) * APPROACH_REWARD_PER_METER);
+            previousRivalDistance = rivalDistance;
+            previousLivingRivals = livingRivals;
 
             // Hits are rewarded by TeamBattleEnvironment.DealDamage.
 
@@ -294,6 +280,27 @@ namespace ParkourRL
             }
 
             previousPosition = currentPos;
+        }
+
+        private TeamBattleAgent FindNearestRival(out float distance, out int living)
+        {
+            TeamBattleAgent nearest = null;
+            distance = float.MaxValue;
+            living = 0;
+            foreach (var rival in rivals)
+            {
+                if (rival == null || !rival.gameObject.activeInHierarchy || rival.currentHealth <= 0)
+                    continue;
+
+                living++;
+                float d = Vector3.Distance(transform.position, rival.transform.position);
+                if (d < distance)
+                {
+                    distance = d;
+                    nearest = rival;
+                }
+            }
+            return nearest;
         }
 
         public override void Heuristic(in ActionBuffers actionsOut)
