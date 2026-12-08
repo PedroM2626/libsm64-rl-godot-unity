@@ -33,7 +33,7 @@ namespace ParkourRL
 
         public const float StepPenalty = -0.02f;
         public const float GoalReward = 10f;
-        public const float FallReward = -10f;
+        public const float FallReward = -2f;
 
         public const float PositionScale = 20f;
         public const float VelocityScale = 20f;

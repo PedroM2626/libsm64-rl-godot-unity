@@ -27,7 +27,7 @@ const PLATFORMS := [
 
 const STEP_PENALTY := -0.02
 const GOAL_REWARD := 10.0
-const FALL_REWARD := -10.0
+const FALL_REWARD := -2.0
 
 const POSITION_SCALE := 20.0
 const VELOCITY_SCALE := 20.0
