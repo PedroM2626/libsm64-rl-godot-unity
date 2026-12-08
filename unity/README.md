@@ -55,6 +55,7 @@ unity/
 ├── Assets/
 │   ├── ParkourRL/
 │   │   ├── Scripts/            # one agent and one environment per mode
+│   │   │   ├── Compare/        # the task shared with Godot (see ../comparison)
 │   │   │   ├── Editor/         # player builds and scene builders
 │   │   │   └── Eval/           # OnnxEvalRunner (benchmark evaluation)
 │   │   ├── Scenes/

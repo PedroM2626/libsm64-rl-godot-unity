@@ -15,6 +15,8 @@ your own ROM, which libsm64 reads Mario's model and animations from.
 
 The two projects are independent: each has its own code, dependencies and
 documentation, and the commands in each document are relative to its folder.
+[`comparison/`](comparison) is the exception: it trains the same task in both
+engines and compares them (see [`comparison/README.md`](comparison/README.md)).
 
 ## Getting the code
 
@@ -42,7 +44,7 @@ named `baserom.us.z64` in `godot/` and another in `unity/`.
 ## Python
 
 Use one virtual environment per project, because the dependencies differ: Python
-3.11 for Godot and 3.10 for Unity.
+3.11 for Godot and 3.10 for Unity. The comparison runs both from the Unity one.
 
 ## History
 
