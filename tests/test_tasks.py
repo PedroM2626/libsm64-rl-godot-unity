@@ -17,13 +17,44 @@ def on_a_box(point, task):
                for box in task.get("boxes", []))
 
 
+def height_above(point, planet):
+    """How far the point is from the surface of the planet, worked out here on its own."""
+    x, y, z = (point[i] - planet["center"][i] for i in range(3))
+    shape = planet.get("shape", "sphere")
+    if shape == "box":
+        half = [size / 2 for size in planet["size"]]
+        return math.dist((x, y, z), [max(-h, min(h, v)) for v, h in zip((x, y, z), half)])
+    if shape == "torus":
+        return math.hypot(math.hypot(x, z) - planet["major"], y) - planet["minor"]
+    if shape == "hollow":
+        # The shell is solid between the two radii; the cavity is its other side.
+        return min(abs(math.dist((x, y, z), (0, 0, 0)) - planet["radius"]),
+                   abs(math.dist((x, y, z), (0, 0, 0)) - planet["inner"]))
+    return math.dist((x, y, z), (0, 0, 0)) - planet["radius"]
+
+
 def near_a_planet(point, task):
-    return any(-1 <= math.dist(point, planet["center"]) - planet["radius"] <= 200
-               for planet in task.get("planets", []))
+    return any(-1 <= height_above(point, planet) <= 200 for planet in task.get("planets", []))
 
 
 def test_there_are_tasks():
-    assert {path.stem for path in TASKS} >= {"parkour", "galaxy"}
+    assert {path.stem for path in TASKS} >= {"parkour", "galaxy", "shapes"}
+
+
+@pytest.mark.parametrize("path", TASKS, ids=lambda p: p.stem)
+def test_planets(path):
+    shapes = {"sphere": {"radius"}, "box": {"size"}, "torus": {"major", "minor"},
+              "hollow": {"radius", "inner"}}
+    for planet in json.loads(path.read_text(encoding="utf-8")).get("planets", []):
+        shape = planet.get("shape", "sphere")
+        assert shape in shapes, shape
+        assert shapes[shape] <= set(planet), f"a {shape} needs {shapes[shape]}"
+        assert planet.get("strength", 1.0) > 0 and planet.get("inner_strength", 1.0) > 0
+        if shape == "hollow":
+            assert 0 < planet["inner"] < planet["radius"]
+            assert 0 < planet.get("opening", 40) < 90, "the opening must be on the top, and not all of it"
+        if shape == "torus":
+            assert planet["minor"] < planet["major"]
 
 
 @pytest.mark.parametrize("path", TASKS, ids=lambda p: p.stem)

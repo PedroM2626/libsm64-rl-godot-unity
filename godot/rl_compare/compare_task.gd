@@ -12,6 +12,19 @@ const PLANET_NEAR := 800.0
 ## Farther than this from every planet, a Mario is lost.
 const LOST_DISTANCE := 1500.0
 const PLANET_SUBDIVISIONS := 2
+## Shapes of a planet.
+const SPHERE := 0
+const BOX := 1
+const TORUS := 2
+const HOLLOW := 3
+## The longest edge of the triangles of a box, and how many pieces the others are cut into.
+const BOX_CELL := 200.0
+const TORUS_RING := 24
+const TORUS_TUBE := 12
+const HOLLOW_RINGS := 8
+const HOLLOW_SEGMENTS := 20
+## Gravity on a Mario in the air, in libsm64 units per tick. A planet's strength scales it.
+const GRAVITY := 4.0
 const GRID_CELL := 500.0
 ## Where the ground is sampled around Mario: angle from his facing (degrees), distance.
 const PROBES := [
@@ -34,7 +47,17 @@ var types := PackedInt32Array()
 ## How many of them to draw: all but the death floor, which comes last.
 var drawn_triangles := 0
 var planet_centers: Array[Vector3] = []
+## How far a planet reaches from its center, for the camera.
 var planet_radii := PackedFloat32Array()
+var planet_shapes := PackedInt32Array()
+## Sphere: its radius. Box: half its size. Torus: the radius of the ring and of the tube.
+## Hollow sphere: the outer and the inner radius, and the half angle of its opening in degrees.
+var planet_sizes: Array[Vector3] = []
+## Gravity relative to libsm64's. A hollow planet has another one inside, and gravity can
+## fade with the distance from the surface (to nothing at [member planet_falloffs]).
+var planet_strengths := PackedFloat32Array()
+var planet_inner_strengths := PackedFloat32Array()
+var planet_falloffs := PackedFloat32Array()
 ## World vertices of each planet, three per triangle.
 var planet_triangles: Array[PackedVector3Array] = []
 ## The same planets as shared vertices, three indices and one center per triangle.
@@ -121,11 +144,39 @@ func load_file(path: String) -> bool:
 
 	for planet in data.get("planets", []):
 		var center := vector(planet["center"])
+		var shape := _shape_named(planet.get("shape", "sphere"))
+		var size := Vector3.ZERO
+		var reach := 0.0
+		match shape:
+			BOX:
+				size = vector(planet["size"]) / 2.0
+				reach = size.length()
+			TORUS:
+				size = Vector3(planet["major"], planet["minor"], 0.0)
+				reach = size.x + size.y
+			HOLLOW:
+				size = Vector3(planet["radius"], planet["inner"], planet.get("opening", 40.0))
+				reach = size.x
+			_:
+				size = Vector3(planet["radius"], 0.0, 0.0)
+				reach = size.x
 		planet_centers.append(center)
-		planet_radii.append(planet["radius"])
-		planet_triangles.append(_sphere(center, planet["radius"]))
+		planet_shapes.append(shape)
+		planet_sizes.append(size)
+		planet_radii.append(reach)
+		var strength := float(planet.get("strength", 1.0))
+		planet_strengths.append(strength)
+		planet_inner_strengths.append(float(planet.get("inner_strength", strength)))
+		planet_falloffs.append(float(planet.get("falloff", 0.0)))
+		planet_triangles.append(_planet_mesh(shape, center, size))
 		_share_vertices(planet_triangles[-1])
 	return true
+
+
+func _shape_named(name: String) -> int:
+	var index := ["sphere", "box", "torus", "hollow"].find(name)
+	assert(index >= 0, "Unknown planet shape " + name)
+	return maxi(index, 0)
 
 
 func has_planets() -> bool:
@@ -133,10 +184,12 @@ func has_planets() -> bool:
 
 
 func distance_to_planet(index: int, point: Vector3) -> float:
-	return point.distance_to(planet_centers[index]) - planet_radii[index]
+	if planet_shapes[index] == SPHERE:
+		return point.distance_to(planet_centers[index]) - planet_sizes[index].x
+	return field(index, point)[0]
 
 
-## The planet whose surface is closest: its center is where gravity pulls to.
+## The planet whose surface is closest: that is the one whose gravity pulls.
 func nearest_planet(point: Vector3) -> int:
 	var best := 0
 	var best_distance := INF
@@ -151,7 +204,70 @@ func nearest_planet(point: Vector3) -> int:
 func up_at(point: Vector3) -> Vector3:
 	if not has_planets():
 		return Vector3.UP
-	return unit(point - planet_centers[nearest_planet(point)])
+	var index := nearest_planet(point)
+	if planet_shapes[index] == SPHERE:
+		return unit(point - planet_centers[index])
+	return field(index, point)[1]
+
+
+## How strong gravity is at [param point], relative to libsm64's.
+func strength_at(point: Vector3) -> float:
+	var index := nearest_planet(point)
+	var here := field(index, point)
+	var strength := float(planet_inner_strengths[index] if here[2] else planet_strengths[index])
+	var falloff := float(planet_falloffs[index])
+	if falloff > 0.0:
+		strength *= maxf(0.0, 1.0 - maxf(here[0], 0.0) / falloff)
+	return strength
+
+
+## How far [param point] is from the surface of a planet (negative inside it), which way is
+## up there and whether it is in the cavity of a hollow planet, where up is toward the center.
+## Gravity feeds back into the physics, so this is written out in double precision.
+func field(index: int, point: Vector3) -> Array:
+	var center := planet_centers[index]
+	var size := planet_sizes[index]
+	var x := float(point.x) - center.x
+	var y := float(point.y) - center.y
+	var z := float(point.z) - center.z
+	match planet_shapes[index]:
+		BOX:
+			var wx := x - clampf(x, -size.x, size.x)
+			var wy := y - clampf(y, -size.y, size.y)
+			var wz := z - clampf(z, -size.z, size.z)
+			var length := sqrt(wx * wx + wy * wy + wz * wz)
+			if length > 0.0:
+				return [length, Vector3(wx / length, wy / length, wz / length), false]
+			# Inside the box: out through the nearest face.
+			var px := size.x - absf(x)
+			var py := size.y - absf(y)
+			var pz := size.z - absf(z)
+			if px <= py and px <= pz:
+				return [-px, Vector3(1.0 if x >= 0.0 else -1.0, 0.0, 0.0), false]
+			if py <= pz:
+				return [-py, Vector3(0.0, 1.0 if y >= 0.0 else -1.0, 0.0), false]
+			return [-pz, Vector3(0.0, 0.0, 1.0 if z >= 0.0 else -1.0), false]
+		TORUS:
+			var rho := sqrt(x * x + z * z)
+			var rx := 1.0
+			var rz := 0.0
+			if rho > 0.000001:
+				rx = x / rho
+				rz = z / rho
+			var wx := x - rx * size.x
+			var wz := z - rz * size.x
+			var length := sqrt(wx * wx + y * y + wz * wz)
+			if length < 0.000001:
+				return [-size.y, Vector3.UP, false]
+			return [length - size.y, Vector3(wx / length, y / length, wz / length), false]
+		HOLLOW:
+			var length := sqrt(x * x + y * y + z * z)
+			if length < 0.000001:
+				return [size.y, Vector3.UP, true]
+			if length >= (size.x + size.y) / 2.0:
+				return [length - size.x, Vector3(x / length, y / length, z / length), false]
+			return [size.y - length, Vector3(-x / length, -y / length, -z / length), true]
+	return [point.distance_to(center) - size.x, unit(point - center), false]
 
 
 func is_lost(point: Vector3) -> bool:
@@ -165,20 +281,7 @@ func ground_distance(origin: Vector3, up: Vector3) -> float:
 	if has_planets():
 		var closest := INF
 		for i in planet_centers.size():
-			var x := float(origin.x) - planet_centers[i].x
-			var y := float(origin.y) - planet_centers[i].y
-			var z := float(origin.z) - planet_centers[i].z
-			var b := -(x * up.x + y * up.y + z * up.z)
-			var c := x * x + y * y + z * z - float(planet_radii[i]) * planet_radii[i]
-			var discriminant := b * b - c
-			if discriminant < 0.0:
-				continue
-			var t := -b - sqrt(discriminant)
-			if t < 0.0:
-				if c >= 0.0:
-					continue
-				t = 0.0
-			closest = minf(closest, t)
+			closest = minf(closest, _ground_below_planet(i, origin, up))
 		return closest
 
 	var highest := -INF
@@ -198,6 +301,73 @@ func ground_distance(origin: Vector3, up: Vector3) -> float:
 		if height <= origin.y and height > highest:
 			highest = height
 	return origin.y - highest
+
+
+## Distance along -[param up] from [param origin] to the surface of a planet, or INF.
+func _ground_below_planet(index: int, origin: Vector3, up: Vector3) -> float:
+	var center := planet_centers[index]
+	var size := planet_sizes[index]
+	var x := float(origin.x) - center.x
+	var y := float(origin.y) - center.y
+	var z := float(origin.z) - center.z
+	var radius := size.x
+	match planet_shapes[index]:
+		BOX:
+			# The ray against the three pairs of faces.
+			var near := -INF
+			var far := INF
+			var position := [x, y, z]
+			var direction := [-float(up.x), -float(up.y), -float(up.z)]
+			for axis in 3:
+				var low: float = -size[axis] - position[axis]
+				var high: float = size[axis] - position[axis]
+				if absf(direction[axis]) < 0.000000000001:
+					if low > 0.0 or high < 0.0:
+						return INF
+					continue
+				var a: float = low / direction[axis]
+				var b: float = high / direction[axis]
+				near = maxf(near, minf(a, b))
+				far = minf(far, maxf(a, b))
+			if near > far or far < 0.0:
+				return INF
+			return maxf(near, 0.0)
+		TORUS:
+			# Sphere tracing: the distance to the torus is the length of a safe step.
+			var travelled := 0.0
+			for step in 48:
+				var px := x - up.x * travelled
+				var py := y - up.y * travelled
+				var pz := z - up.z * travelled
+				var rho := sqrt(px * px + pz * pz)
+				var distance := sqrt((rho - size.x) * (rho - size.x) + py * py) - size.y
+				if distance < 0.5:
+					return travelled
+				travelled += distance
+				if travelled > 2000.0:
+					return INF
+			return INF
+		HOLLOW:
+			var squared := x * x + y * y + z * z
+			if squared < (size.x + size.y) * (size.x + size.y) / 4.0:
+				# In the cavity the ground is the inside of the inner sphere.
+				var inner := size.y
+				var beyond := squared - inner * inner
+				if beyond >= 0.0:
+					return 0.0
+				var along := -(x * up.x + y * up.y + z * up.z)
+				return -along + sqrt(along * along - beyond)
+	var b := -(x * up.x + y * up.y + z * up.z)
+	var c := x * x + y * y + z * z - radius * radius
+	var discriminant := b * b - c
+	if discriminant < 0.0:
+		return INF
+	var t := -b - sqrt(discriminant)
+	if t < 0.0:
+		if c >= 0.0:
+			return INF
+		t = 0.0
+	return t
 
 
 ## [param frame] turns the Mario's own axes into the world's.
@@ -305,6 +475,124 @@ func _share_vertices(corners: PackedVector3Array) -> void:
 	planet_vertices.append(vertices)
 	planet_indices.append(indices)
 	planet_middles.append(middles)
+
+
+func _planet_mesh(shape: int, center: Vector3, size: Vector3) -> PackedVector3Array:
+	match shape:
+		BOX:
+			return _box_mesh(center, size)
+		TORUS:
+			return _torus_mesh(center, size.x, size.y)
+		HOLLOW:
+			return _hollow_mesh(center, size.x, size.y, size.z)
+	return _sphere(center, size.x)
+
+
+## A box cut into squares, so that every triangle is near whoever stands on it.
+func _box_mesh(center: Vector3, half: Vector3) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		var cuts_u := maxi(1, ceili(2.0 * half[u] / BOX_CELL))
+		var cuts_v := maxi(1, ceili(2.0 * half[v] / BOX_CELL))
+		for side in [-1.0, 1.0]:
+			var normal := Vector3.ZERO
+			normal[axis] = side
+			for i in cuts_u:
+				for j in cuts_v:
+					var corners := []
+					for corner in [[0, 0], [1, 0], [1, 1], [0, 1]]:
+						var point := [float(center.x), float(center.y), float(center.z)]
+						point[axis] += side * half[axis]
+						point[u] += -half[u] + 2.0 * half[u] * (i + corner[0]) / cuts_u
+						point[v] += -half[v] + 2.0 * half[v] * (j + corner[1]) / cuts_v
+						corners.append(whole(Vector3(point[0], point[1], point[2])))
+					_add_triangle(result, corners[0], corners[1], corners[2], normal)
+					_add_triangle(result, corners[0], corners[2], corners[3], normal)
+	return result
+
+
+## A ring of a tube, around the y axis.
+func _torus_mesh(center: Vector3, major: float, minor: float) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	var points := []
+	for i in TORUS_RING:
+		var theta := TAU * i / TORUS_RING
+		var row := []
+		for j in TORUS_TUBE:
+			var phi := TAU * j / TORUS_TUBE
+			var radius := major + minor * cos(phi)
+			row.append(whole(Vector3(center.x + radius * cos(theta), center.y + minor * sin(phi),
+					center.z + radius * sin(theta))))
+		points.append(row)
+	for i in TORUS_RING:
+		for j in TORUS_TUBE:
+			var a: Vector3 = points[i][j]
+			var b: Vector3 = points[(i + 1) % TORUS_RING][j]
+			var c: Vector3 = points[(i + 1) % TORUS_RING][(j + 1) % TORUS_TUBE]
+			var d: Vector3 = points[i][(j + 1) % TORUS_TUBE]
+			_add_triangle(result, a, b, c, _away_from_tube(center, major, (a + b + c) / 3.0))
+			_add_triangle(result, a, c, d, _away_from_tube(center, major, (a + c + d) / 3.0))
+	return result
+
+
+func _away_from_tube(center: Vector3, major: float, point: Vector3) -> Vector3:
+	var x := float(point.x) - center.x
+	var z := float(point.z) - center.z
+	var rho := sqrt(x * x + z * z)
+	return Vector3(x - x / rho * major, point.y - center.y, z - z / rho * major)
+
+
+## Two spheres with an opening around the +y pole, joined by a lip. The outer one faces
+## out, the inner one faces the center.
+func _hollow_mesh(center: Vector3, outer: float, inner: float, opening: float) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	var start := opening * (PI / 180.0)
+	var outside := []
+	var inside := []
+	for k in HOLLOW_RINGS + 1:
+		var alpha := start + (PI - start) * k / HOLLOW_RINGS
+		var outer_row := []
+		var inner_row := []
+		for l in HOLLOW_SEGMENTS:
+			var lambda := TAU * l / HOLLOW_SEGMENTS
+			var dx := sin(alpha) * cos(lambda)
+			var dy := cos(alpha)
+			var dz := sin(alpha) * sin(lambda)
+			outer_row.append(whole(Vector3(center.x + outer * dx, center.y + outer * dy, center.z + outer * dz)))
+			inner_row.append(whole(Vector3(center.x + inner * dx, center.y + inner * dy, center.z + inner * dz)))
+		outside.append(outer_row)
+		inside.append(inner_row)
+	for k in HOLLOW_RINGS:
+		for l in HOLLOW_SEGMENTS:
+			var n := (l + 1) % HOLLOW_SEGMENTS
+			for rows in [[outside, 1.0], [inside, -1.0]]:
+				var a: Vector3 = rows[0][k][l]
+				var b: Vector3 = rows[0][k][n]
+				var c: Vector3 = rows[0][k + 1][n]
+				var d: Vector3 = rows[0][k + 1][l]
+				_add_visible(result, a, b, c, (a + b + c) / 3.0 - center, rows[1])
+				_add_visible(result, a, c, d, (a + c + d) / 3.0 - center, rows[1])
+	# The lip, facing the opening.
+	for l in HOLLOW_SEGMENTS:
+		var n := (l + 1) % HOLLOW_SEGMENTS
+		var middle := TAU * (l + 0.5) / HOLLOW_SEGMENTS
+		var toward := Vector3(-cos(start) * cos(middle), sin(start), -cos(start) * sin(middle))
+		var a: Vector3 = outside[0][l]
+		var b: Vector3 = outside[0][n]
+		var c: Vector3 = inside[0][n]
+		var d: Vector3 = inside[0][l]
+		_add_visible(result, a, b, c, toward, 1.0)
+		_add_visible(result, a, c, d, toward, 1.0)
+	return result
+
+
+## Adds the triangle, unless two of its corners are the same (at the pole).
+func _add_visible(into: PackedVector3Array, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, facing: float) -> void:
+	if a == b or b == c or a == c:
+		return
+	_add_triangle(into, a, b, c, outward * facing)
 
 
 ## Icosphere, with vertices rounded to whole units so that neighbors share them.

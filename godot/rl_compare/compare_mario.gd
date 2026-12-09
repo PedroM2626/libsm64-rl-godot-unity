@@ -85,6 +85,7 @@ func despawn() -> void:
 ## One libsm64 tick (1/30 s) with the camera looking along +z.
 func tick(stick: Vector2, button_a: bool, button_b: bool, button_z: bool) -> void:
 	if task.has_planets():
+		_scale_gravity()
 		_turn_gravity()
 		_place_planets()
 		LibSM64.set_mario_position(_id, to_godot(_anchor, _scale))
@@ -112,6 +113,20 @@ func tick(stick: Vector2, button_a: bool, button_b: bool, button_z: bool) -> voi
 
 func on_ground() -> bool:
 	return action & ACT_FLAG_AIR == 0
+
+
+## In the air, adds or takes away part of libsm64's gravity, as the planet below says.
+func _scale_gravity() -> void:
+	if action & ACT_FLAG_AIR == 0:
+		return
+	var strength := task.strength_at(location)
+	if strength == 1.0:
+		return
+	var velocity := Vector3(_velocity.x, _velocity.y - (strength - 1.0) * Task.GRAVITY, _velocity.z)
+	var forward_speed := velocity.x * sin(face_angle) + velocity.z * cos(face_angle)
+	LibSM64.set_mario_velocity(_id, to_godot(velocity, _scale) * TICKS_PER_SECOND)
+	LibSM64.set_mario_forward_velocity(_id, forward_speed * TICKS_PER_SECOND / _scale)
+	_velocity = velocity
 
 
 func _turn_gravity() -> void:

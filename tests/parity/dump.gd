@@ -23,6 +23,7 @@ func _initialize() -> void:
 					_vector(state["velocity"]), state["face_angle"], state["on_ground"], int(state["waypoint"])),
 			"up": [up.x, up.y, up.z],
 			"lost": task.is_lost(position),
+			"strength": task.strength_at(position) if task.has_planets() else 1.0,
 		})
 
 	var planets := []

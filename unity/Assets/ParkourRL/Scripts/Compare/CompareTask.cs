@@ -21,6 +21,14 @@ namespace ParkourRL
         // Farther than this from every planet, a Mario is lost.
         public const float LostDistance = 1500f;
         private const int PlanetSubdivisions = 2;
+        // Shapes of a planet.
+        public const int SphereShape = 0, BoxShape = 1, TorusShape = 2, HollowShape = 3;
+        // The longest edge of the triangles of a box, and how many pieces the others are cut into.
+        private const float BoxCell = 200f;
+        private const int TorusRing = 24, TorusTube = 12, HollowRings = 8, HollowSegments = 20;
+        // Gravity on a Mario in the air, in libsm64 units per tick. A planet's strength scales it.
+        public const double Gravity = 4.0;
+        private const double Tau = 2.0 * Math.PI;
         private const float GridCell = 500f;
         private const float ProbeHeight = 200f;
         // Where the ground is sampled around Mario: angle from his facing (degrees), distance.
@@ -33,7 +41,23 @@ namespace ParkourRL
         [Serializable] private class Rewards { public float progress, step, waypoint, goal, fall; }
         [Serializable] private class Point { public float[] p; }
         [Serializable] private class Box { public float[] center, size; }
-        [Serializable] private class Planet { public float[] center; public float radius; }
+        [Serializable]
+        private class Planet
+        {
+            public string shape = "sphere";
+            public float[] center, size;
+            public float radius, inner, major, minor;
+            public float opening = 40f;
+            public float strength = 1f, inner_strength = -1f, falloff;
+        }
+
+        /// <summary>See <see cref="Field"/>.</summary>
+        public struct PlanetField
+        {
+            public double Distance;
+            public Vector3 Up;
+            public bool InCavity;
+        }
 
         [Serializable]
         private class Data
@@ -62,7 +86,17 @@ namespace ParkourRL
         // How many of them to draw: all but the death floor, which comes last.
         public int DrawnTriangles;
         public readonly List<Vector3> PlanetCenters = new List<Vector3>();
+        // How far a planet reaches from its center, for the camera.
         public readonly List<float> PlanetRadii = new List<float>();
+        public readonly List<int> PlanetShapes = new List<int>();
+        // Sphere: its radius. Box: half its size. Torus: the radius of the ring and of the tube.
+        // Hollow sphere: the outer and the inner radius, and the half angle of its opening in degrees.
+        public readonly List<Vector3> PlanetSizes = new List<Vector3>();
+        // Gravity relative to libsm64's. A hollow planet has another one inside, and gravity can
+        // fade with the distance from the surface (to nothing at the falloff).
+        public readonly List<float> PlanetStrengths = new List<float>();
+        public readonly List<float> PlanetInnerStrengths = new List<float>();
+        public readonly List<float> PlanetFalloffs = new List<float>();
         public readonly List<List<Vector3>> PlanetTriangles = new List<List<Vector3>>();
         // The same planets as shared vertices, three indices and one center per triangle.
         public readonly List<Vector3[]> PlanetVertices = new List<Vector3[]>();
@@ -148,25 +182,57 @@ namespace ParkourRL
 
             foreach (var planet in data.planets ?? new Planet[0])
             {
-                task.PlanetCenters.Add(ToVector(planet.center));
-                task.PlanetRadii.Add(planet.radius);
-                task.PlanetTriangles.Add(Sphere(ToVector(planet.center), planet.radius));
+                int shape = Array.IndexOf(new[] { "sphere", "box", "torus", "hollow" }, planet.shape);
+                if (shape < 0)
+                    throw new ArgumentException("Unknown planet shape " + planet.shape);
+                Vector3 center = ToVector(planet.center);
+                Vector3 size;
+                float reach;
+                switch (shape)
+                {
+                    case BoxShape:
+                        size = ToVector(planet.size) / 2f;
+                        reach = size.magnitude;
+                        break;
+                    case TorusShape:
+                        size = new Vector3(planet.major, planet.minor, 0f);
+                        reach = size.x + size.y;
+                        break;
+                    case HollowShape:
+                        size = new Vector3(planet.radius, planet.inner, planet.opening);
+                        reach = size.x;
+                        break;
+                    default:
+                        size = new Vector3(planet.radius, 0f, 0f);
+                        reach = size.x;
+                        break;
+                }
+                task.PlanetCenters.Add(center);
+                task.PlanetShapes.Add(shape);
+                task.PlanetSizes.Add(size);
+                task.PlanetRadii.Add(reach);
+                task.PlanetStrengths.Add(planet.strength);
+                task.PlanetInnerStrengths.Add(planet.inner_strength < 0f ? planet.strength : planet.inner_strength);
+                task.PlanetFalloffs.Add(planet.falloff);
+                task.PlanetTriangles.Add(PlanetMesh(shape, center, size));
                 task.ShareVertices(task.PlanetTriangles[task.PlanetTriangles.Count - 1]);
             }
             return task;
         }
 
-        public float DistanceToPlanet(int index, Vector3 point) =>
-            Vector3.Distance(point, PlanetCenters[index]) - PlanetRadii[index];
+        public double DistanceToPlanet(int index, Vector3 point) =>
+            PlanetShapes[index] == SphereShape
+                ? (double)Vector3.Distance(point, PlanetCenters[index]) - PlanetSizes[index].x
+                : Field(index, point).Distance;
 
-        /// <summary>The planet whose surface is closest: its center is where gravity pulls to.</summary>
+        /// <summary>The planet whose surface is closest: that is the one whose gravity pulls.</summary>
         public int NearestPlanet(Vector3 point)
         {
             int best = 0;
-            float bestDistance = float.PositiveInfinity;
+            double bestDistance = double.PositiveInfinity;
             for (int i = 0; i < PlanetCenters.Count; i++)
             {
-                float distance = DistanceToPlanet(i, point);
+                double distance = DistanceToPlanet(i, point);
                 if (distance < bestDistance)
                 {
                     best = i;
@@ -176,8 +242,92 @@ namespace ParkourRL
             return best;
         }
 
-        public Vector3 UpAt(Vector3 point) =>
-            HasPlanets ? Unit(point - PlanetCenters[NearestPlanet(point)]) : Vector3.up;
+        public Vector3 UpAt(Vector3 point)
+        {
+            if (!HasPlanets)
+                return Vector3.up;
+            int index = NearestPlanet(point);
+            return PlanetShapes[index] == SphereShape ? Unit(point - PlanetCenters[index]) : Field(index, point).Up;
+        }
+
+        /// <summary>How strong gravity is at the point, relative to libsm64's.</summary>
+        public double StrengthAt(Vector3 point)
+        {
+            int index = NearestPlanet(point);
+            PlanetField here = Field(index, point);
+            double strength = here.InCavity ? PlanetInnerStrengths[index] : PlanetStrengths[index];
+            double falloff = PlanetFalloffs[index];
+            if (falloff > 0.0)
+                strength *= Math.Max(0.0, 1.0 - Math.Max(here.Distance, 0.0) / falloff);
+            return strength;
+        }
+
+        /// <summary>
+        /// How far the point is from the surface of a planet (negative inside it), which way is up
+        /// there and whether it is in the cavity of a hollow planet, where up is toward the center.
+        /// Gravity feeds back into the physics, so this is written out in double precision.
+        /// </summary>
+        public PlanetField Field(int index, Vector3 point)
+        {
+            Vector3 center = PlanetCenters[index];
+            Vector3 size = PlanetSizes[index];
+            double x = (double)point.x - center.x;
+            double y = (double)point.y - center.y;
+            double z = (double)point.z - center.z;
+            switch (PlanetShapes[index])
+            {
+                case BoxShape:
+                {
+                    double wx = x - Math.Min(Math.Max(x, -size.x), size.x);
+                    double wy = y - Math.Min(Math.Max(y, -size.y), size.y);
+                    double wz = z - Math.Min(Math.Max(z, -size.z), size.z);
+                    double length = Math.Sqrt(wx * wx + wy * wy + wz * wz);
+                    if (length > 0.0)
+                        return Field(length, (float)(wx / length), (float)(wy / length), (float)(wz / length), false);
+                    // Inside the box: out through the nearest face.
+                    double px = size.x - Math.Abs(x);
+                    double py = size.y - Math.Abs(y);
+                    double pz = size.z - Math.Abs(z);
+                    if (px <= py && px <= pz)
+                        return Field(-px, x >= 0.0 ? 1f : -1f, 0f, 0f, false);
+                    if (py <= pz)
+                        return Field(-py, 0f, y >= 0.0 ? 1f : -1f, 0f, false);
+                    return Field(-pz, 0f, 0f, z >= 0.0 ? 1f : -1f, false);
+                }
+                case TorusShape:
+                {
+                    double rho = Math.Sqrt(x * x + z * z);
+                    double rx = 1.0, rz = 0.0;
+                    if (rho > 0.000001)
+                    {
+                        rx = x / rho;
+                        rz = z / rho;
+                    }
+                    double wx = x - rx * size.x;
+                    double wz = z - rz * size.x;
+                    double length = Math.Sqrt(wx * wx + y * y + wz * wz);
+                    if (length < 0.000001)
+                        return Field(-size.y, 0f, 1f, 0f, false);
+                    return Field(length - size.y, (float)(wx / length), (float)(y / length), (float)(wz / length), false);
+                }
+                case HollowShape:
+                {
+                    double length = Math.Sqrt(x * x + y * y + z * z);
+                    if (length < 0.000001)
+                        return Field(size.y, 0f, 1f, 0f, true);
+                    if (length >= ((double)size.x + size.y) / 2.0)
+                        return Field(length - size.x, (float)(x / length), (float)(y / length), (float)(z / length), false);
+                    return Field(size.y - length, (float)(-x / length), (float)(-y / length), (float)(-z / length), true);
+                }
+            }
+            return Field((double)Vector3.Distance(point, center) - size.x, Unit(point - center), false);
+        }
+
+        private static PlanetField Field(double distance, float x, float y, float z, bool inCavity) =>
+            Field(distance, new Vector3(x, y, z), inCavity);
+
+        private static PlanetField Field(double distance, Vector3 up, bool inCavity) =>
+            new PlanetField { Distance = distance, Up = up, InCavity = inCavity };
 
         public bool IsLost(Vector3 point) =>
             HasPlanets ? DistanceToPlanet(NearestPlanet(point), point) > LostDistance : point.y < fallBelow;
@@ -189,24 +339,7 @@ namespace ParkourRL
             {
                 float closest = float.PositiveInfinity;
                 for (int i = 0; i < PlanetCenters.Count; i++)
-                {
-                    double x = (double)origin.x - PlanetCenters[i].x;
-                    double y = (double)origin.y - PlanetCenters[i].y;
-                    double z = (double)origin.z - PlanetCenters[i].z;
-                    double b = -(x * up.x + y * up.y + z * up.z);
-                    double c = x * x + y * y + z * z - (double)PlanetRadii[i] * PlanetRadii[i];
-                    double discriminant = b * b - c;
-                    if (discriminant < 0.0)
-                        continue;
-                    double t = -b - Math.Sqrt(discriminant);
-                    if (t < 0.0)
-                    {
-                        if (c >= 0.0)
-                            continue;
-                        t = 0.0;
-                    }
-                    closest = Mathf.Min(closest, (float)t);
-                }
+                    closest = Mathf.Min(closest, (float)GroundBelowPlanet(i, origin, up));
                 return closest;
             }
 
@@ -230,6 +363,92 @@ namespace ParkourRL
                 }
             }
             return origin.y - highest;
+        }
+
+        // Distance along -up from the origin to the surface of a planet, or infinity.
+        private double GroundBelowPlanet(int index, Vector3 origin, Vector3 up)
+        {
+            Vector3 center = PlanetCenters[index];
+            Vector3 size = PlanetSizes[index];
+            double x = (double)origin.x - center.x;
+            double y = (double)origin.y - center.y;
+            double z = (double)origin.z - center.z;
+            double radius = size.x;
+            switch (PlanetShapes[index])
+            {
+                case BoxShape:
+                {
+                    // The ray against the three pairs of faces.
+                    double near = double.NegativeInfinity, far = double.PositiveInfinity;
+                    double[] position = { x, y, z };
+                    double[] direction = { -(double)up.x, -(double)up.y, -(double)up.z };
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        double low = -(double)size[axis] - position[axis];
+                        double high = (double)size[axis] - position[axis];
+                        if (Math.Abs(direction[axis]) < 0.000000000001)
+                        {
+                            if (low > 0.0 || high < 0.0)
+                                return double.PositiveInfinity;
+                            continue;
+                        }
+                        double entry = low / direction[axis];
+                        double exit = high / direction[axis];
+                        near = Math.Max(near, Math.Min(entry, exit));
+                        far = Math.Min(far, Math.Max(entry, exit));
+                    }
+                    if (near > far || far < 0.0)
+                        return double.PositiveInfinity;
+                    return Math.Max(near, 0.0);
+                }
+                case TorusShape:
+                {
+                    // Sphere tracing: the distance to the torus is the length of a safe step.
+                    double travelled = 0.0;
+                    for (int step = 0; step < 48; step++)
+                    {
+                        double px = x - up.x * travelled;
+                        double py = y - up.y * travelled;
+                        double pz = z - up.z * travelled;
+                        double rho = Math.Sqrt(px * px + pz * pz);
+                        double distance = Math.Sqrt((rho - size.x) * (rho - size.x) + py * py) - size.y;
+                        if (distance < 0.5)
+                            return travelled;
+                        travelled += distance;
+                        if (travelled > 2000.0)
+                            return double.PositiveInfinity;
+                    }
+                    return double.PositiveInfinity;
+                }
+                case HollowShape:
+                {
+                    double squared = x * x + y * y + z * z;
+                    if (squared < ((double)size.x + size.y) * ((double)size.x + size.y) / 4.0)
+                    {
+                        // In the cavity the ground is the inside of the inner sphere.
+                        double inner = size.y;
+                        double beyond = squared - inner * inner;
+                        if (beyond >= 0.0)
+                            return 0.0;
+                        double along = -(x * up.x + y * up.y + z * up.z);
+                        return -along + Math.Sqrt(along * along - beyond);
+                    }
+                    break;
+                }
+            }
+            double b = -(x * up.x + y * up.y + z * up.z);
+            double c = x * x + y * y + z * z - radius * radius;
+            double discriminant = b * b - c;
+            if (discriminant < 0.0)
+                return double.PositiveInfinity;
+            double t = -b - Math.Sqrt(discriminant);
+            if (t < 0.0)
+            {
+                if (c >= 0.0)
+                    return double.PositiveInfinity;
+                t = 0.0;
+            }
+            return t;
         }
 
         /// <param name="frame">Turns the Mario's own axes into the world's.</param>
@@ -368,6 +587,153 @@ namespace ParkourRL
         /// <summary>Whole units, halves rounded up.</summary>
         public static Vector3 Rounded(Vector3 v) => new Vector3(
             (float)Math.Floor(v.x + 0.5), (float)Math.Floor(v.y + 0.5), (float)Math.Floor(v.z + 0.5));
+
+        private static List<Vector3> PlanetMesh(int shape, Vector3 center, Vector3 size)
+        {
+            switch (shape)
+            {
+                case BoxShape: return BoxMesh(center, size);
+                case TorusShape: return TorusMesh(center, size.x, size.y);
+                case HollowShape: return HollowMesh(center, size.x, size.y, size.z);
+            }
+            return Sphere(center, size.x);
+        }
+
+        // A box cut into squares, so that every triangle is near whoever stands on it.
+        private static List<Vector3> BoxMesh(Vector3 center, Vector3 half)
+        {
+            var result = new List<Vector3>();
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                int cutsU = Math.Max(1, (int)Math.Ceiling(2.0 * half[u] / BoxCell));
+                int cutsV = Math.Max(1, (int)Math.Ceiling(2.0 * half[v] / BoxCell));
+                foreach (double side in new[] { -1.0, 1.0 })
+                {
+                    Vector3 normal = Vector3.zero;
+                    normal[axis] = (float)side;
+                    for (int i = 0; i < cutsU; i++)
+                    {
+                        for (int j = 0; j < cutsV; j++)
+                        {
+                            var corners = new Vector3[4];
+                            for (int corner = 0; corner < 4; corner++)
+                            {
+                                int stepU = corner == 1 || corner == 2 ? 1 : 0;
+                                int stepV = corner >= 2 ? 1 : 0;
+                                double[] point = { center.x, center.y, center.z };
+                                point[axis] += side * half[axis];
+                                point[u] += -(double)half[u] + 2.0 * half[u] * (i + stepU) / cutsU;
+                                point[v] += -(double)half[v] + 2.0 * half[v] * (j + stepV) / cutsV;
+                                corners[corner] = Rounded(new Vector3((float)point[0], (float)point[1], (float)point[2]));
+                            }
+                            AddTriangle(result, corners[0], corners[1], corners[2], normal);
+                            AddTriangle(result, corners[0], corners[2], corners[3], normal);
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
+        // A ring of a tube, around the y axis.
+        private static List<Vector3> TorusMesh(Vector3 center, float major, float minor)
+        {
+            var result = new List<Vector3>();
+            var points = new Vector3[TorusRing, TorusTube];
+            for (int i = 0; i < TorusRing; i++)
+            {
+                double theta = Tau * i / TorusRing;
+                for (int j = 0; j < TorusTube; j++)
+                {
+                    double phi = Tau * j / TorusTube;
+                    double radius = major + minor * Math.Cos(phi);
+                    points[i, j] = Rounded(new Vector3((float)(center.x + radius * Math.Cos(theta)),
+                        (float)(center.y + minor * Math.Sin(phi)), (float)(center.z + radius * Math.Sin(theta))));
+                }
+            }
+            for (int i = 0; i < TorusRing; i++)
+            {
+                for (int j = 0; j < TorusTube; j++)
+                {
+                    Vector3 a = points[i, j];
+                    Vector3 b = points[(i + 1) % TorusRing, j];
+                    Vector3 c = points[(i + 1) % TorusRing, (j + 1) % TorusTube];
+                    Vector3 d = points[i, (j + 1) % TorusTube];
+                    AddTriangle(result, a, b, c, AwayFromTube(center, major, (a + b + c) / 3f));
+                    AddTriangle(result, a, c, d, AwayFromTube(center, major, (a + c + d) / 3f));
+                }
+            }
+            return result;
+        }
+
+        private static Vector3 AwayFromTube(Vector3 center, float major, Vector3 point)
+        {
+            double x = (double)point.x - center.x;
+            double z = (double)point.z - center.z;
+            double rho = Math.Sqrt(x * x + z * z);
+            return new Vector3((float)(x - x / rho * major), (float)((double)point.y - center.y), (float)(z - z / rho * major));
+        }
+
+        // Two spheres with an opening around the +y pole, joined by a lip. The outer one faces
+        // out, the inner one faces the center.
+        private static List<Vector3> HollowMesh(Vector3 center, float outer, float inner, float opening)
+        {
+            var result = new List<Vector3>();
+            double start = opening * (Math.PI / 180.0);
+            var outside = new Vector3[HollowRings + 1, HollowSegments];
+            var inside = new Vector3[HollowRings + 1, HollowSegments];
+            for (int k = 0; k <= HollowRings; k++)
+            {
+                double alpha = start + (Math.PI - start) * k / HollowRings;
+                for (int l = 0; l < HollowSegments; l++)
+                {
+                    double lambda = Tau * l / HollowSegments;
+                    double dx = Math.Sin(alpha) * Math.Cos(lambda);
+                    double dy = Math.Cos(alpha);
+                    double dz = Math.Sin(alpha) * Math.Sin(lambda);
+                    outside[k, l] = Rounded(new Vector3((float)(center.x + outer * dx), (float)(center.y + outer * dy),
+                        (float)(center.z + outer * dz)));
+                    inside[k, l] = Rounded(new Vector3((float)(center.x + inner * dx), (float)(center.y + inner * dy),
+                        (float)(center.z + inner * dz)));
+                }
+            }
+            for (int k = 0; k < HollowRings; k++)
+            {
+                for (int l = 0; l < HollowSegments; l++)
+                {
+                    int n = (l + 1) % HollowSegments;
+                    foreach (var rows in new[] { (outside, 1f), (inside, -1f) })
+                    {
+                        Vector3 a = rows.Item1[k, l], b = rows.Item1[k, n], c = rows.Item1[k + 1, n], d = rows.Item1[k + 1, l];
+                        AddVisible(result, a, b, c, (a + b + c) / 3f - center, rows.Item2);
+                        AddVisible(result, a, c, d, (a + c + d) / 3f - center, rows.Item2);
+                    }
+                }
+            }
+            // The lip, facing the opening.
+            for (int l = 0; l < HollowSegments; l++)
+            {
+                int n = (l + 1) % HollowSegments;
+                double middle = Tau * (l + 0.5) / HollowSegments;
+                var toward = new Vector3((float)(-Math.Cos(start) * Math.Cos(middle)), (float)Math.Sin(start),
+                    (float)(-Math.Cos(start) * Math.Sin(middle)));
+                Vector3 a = outside[0, l], b = outside[0, n], c = inside[0, n], d = inside[0, l];
+                AddVisible(result, a, b, c, toward, 1f);
+                AddVisible(result, a, c, d, toward, 1f);
+            }
+            return result;
+        }
+
+        private static bool Same(Vector3 a, Vector3 b) => a.x == b.x && a.y == b.y && a.z == b.z;
+
+        // Adds the triangle, unless two of its corners are the same (at the pole).
+        private static void AddVisible(List<Vector3> into, Vector3 a, Vector3 b, Vector3 c, Vector3 outward, float facing)
+        {
+            if (Same(a, b) || Same(b, c) || Same(a, c))
+                return;
+            AddTriangle(into, a, b, c, outward * facing);
+        }
 
         // Icosphere, with vertices rounded to whole units so that neighbors share them.
         private static List<Vector3> Sphere(Vector3 center, float radius)

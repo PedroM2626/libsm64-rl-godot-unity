@@ -42,6 +42,7 @@ public static class Program
                     c.on_ground, c.waypoint),
                 up = new[] { up.x, up.y, up.z },
                 lost = task.IsLost(position),
+                strength = task.HasPlanets ? task.StrengthAt(position) : 1.0,
             };
         }).ToArray();
         File.WriteAllText(args[2], JsonSerializer.Serialize(new

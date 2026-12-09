@@ -78,6 +78,7 @@ namespace ParkourRL
         {
             if (task.HasPlanets)
             {
+                ScaleGravity();
                 TurnGravity();
                 PlacePlanets();
                 SM64Native.SetPosition(id, anchor);
@@ -94,6 +95,21 @@ namespace ParkourRL
             action = state.action;
             if (view != null)
                 UpdateView(state.position);
+        }
+
+        // In the air, adds or takes away part of libsm64's gravity, as the planet below says.
+        private void ScaleGravity()
+        {
+            if (OnGround)
+                return;
+            double strength = task.StrengthAt(Location);
+            if (strength == 1.0)
+                return;
+            var scaled = new Vector3(velocity.x, (float)(velocity.y - (strength - 1.0) * CompareTask.Gravity), velocity.z);
+            double yaw = FaceAngle;
+            double forwardSpeed = scaled.x * Math.Sin(yaw) + scaled.z * Math.Cos(yaw);
+            SM64Native.SetVelocity(id, VelocityAsGodotSets(scaled), ForwardSpeedAsGodotSets(forwardSpeed));
+            velocity = scaled;
         }
 
         private void TurnGravity()

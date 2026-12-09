@@ -12,6 +12,7 @@ The tasks are data, not code: each one is a JSON file that both engines read
 |---|---|---|
 | `parkour` | Ten platforms with gaps and a narrow bridge | 10 waypoints, 400 decisions |
 | `galaxy` | Four small planets with Mario Galaxy gravity: Mario runs around them and jumps from one to the next | 8 waypoints, 400 decisions |
+| `shapes` | A sphere, a box, a torus and a hollow sphere, with a different gravity on each (weaker on the box, fading around the torus, weaker still inside the hollow one) | 17 waypoints, 700 decisions |
 | `bob` | Bob-omb Battlefield of Super Mario 64, from your own ROM, from the start to the top of the mountain | about 100 waypoints, 1,200 decisions |
 
 `bob` is not in the repository: the level belongs to Nintendo. Generate it from your own
@@ -46,6 +47,29 @@ him are copied, rotated so that his local "up" becomes the world's, and loaded a
 collision surfaces. This runs once per tick for each Mario, with the same double-precision
 math in the same order in both engines. A Mario farther than 15 m from every planet is
 lost.
+
+Planets do not have to be spheres, and gravity does not have to be as strong as libsm64's.
+Every planet in a task file has a `shape` (default `sphere`):
+
+| Shape | Fields | Up is |
+|---|---|---|
+| `sphere` | `radius` | away from the center |
+| `box` | `size` (x, y, z) | away from the nearest point of the box: straight out of a face, diagonal off an edge or a corner |
+| `torus` | `major` (ring radius), `minor` (tube radius); the ring lies flat, around the y axis | away from the nearest point of the ring |
+| `hollow` | `radius` (outer), `inner`, `opening` (half angle in degrees, around the +y pole, default 40) | away from the center outside; toward the center in the cavity, so the inside wall is a floor |
+
+All shapes except the sphere are built as triangles of at most 2 m, so that a Mario
+always has ground within reach. Gravity strength is relative to libsm64's: `strength`
+(default 1) scales it on the planet, `inner_strength` does it inside a hollow planet
+(default: the same) and `falloff` (in units, default none) makes it fade linearly with the
+distance from the surface, to nothing at that distance. The planet that pulls is the one
+whose surface is nearest.
+
+libsm64 has a fixed gravity, so a different strength is made by adding or taking away the
+difference from Mario's vertical velocity on every tick he is in the air. Over a planet of
+strength 0.3 he falls at a third of the speed and jumps three times as high; at 2 he falls
+twice as fast. Both engines do it the same way, and `compare.py check` confirms the
+results match.
 
 ## Is it really the same environment?
 
@@ -96,6 +120,20 @@ what causes it.
 Both engines learn it with every seed. Three of the ten runs (Godot seeds 0 and 1, Unity
 seed 1) have a mean action that stalls somewhere, so that their deterministic success is
 only 25–75% while their sampled success is 100%.
+
+### Shapes (3,000,000 steps, one seed)
+
+![Share of training episodes that reach the goal, by engine](learning_curves_shapes.png)
+
+| Engine | Success, deterministic | Success, sampled | Course covered, sampled | Training time |
+|---|---|---|---|---|
+| Godot | 0% | 90% | 95.2% | 97 min |
+| Unity | 50% | 88.5% | 94.9% | 54 min |
+
+Both engines learn to cross the sphere, the box, the torus and the hollow planet and to
+reach the goal inside it about nine times in ten with sampled actions. As in the other
+tasks the deterministic policy can stall (Godot's never reaches the goal), and one seed
+is not enough to compare the engines.
 
 ### Bob-omb Battlefield (6,000,000 steps, one seed)
 
@@ -182,6 +220,6 @@ GIFs in the [README](../README.md) were made.
 
 `pytest tests` checks the task files, the level importer, the training scripts and that the
 task code of the two engines (observations, rewards, the planet math) gives the same
-numbers (`tests/parity` runs the Unity C# next to the GDScript). Physics, which needs the
+numbers (`tests/parity` runs the Unity C# next to the GDScript; one test checks where gravity points and how strong it is on every shape). Physics, which needs the
 ROM and both engines, is what `compare.py check` above covers. Some tests need Godot or the
 .NET SDK and are skipped without them.

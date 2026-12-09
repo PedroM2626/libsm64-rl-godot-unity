@@ -67,11 +67,14 @@ def states(task, count=300):
     """Mario states around the course, some of them off it."""
     rng = np.random.default_rng(0)
     waypoints = [w["p"] for w in task["waypoints"]]
+    planets = task.get("planets", [])
     for i in range(count):
         index = int(rng.integers(len(waypoints)))
-        frame = rng.normal(size=4) if task.get("planets") else np.array([0.0, 0.0, 0.0, 1.0])
+        frame = rng.normal(size=4) if planets else np.array([0.0, 0.0, 0.0, 1.0])
+        # Half of them around the planets, where the cavity of a hollow one is.
+        around = planets[int(rng.integers(len(planets)))]["center"] if planets and i % 2 else waypoints[index]
         yield {
-            "position": (np.array(waypoints[index]) + rng.uniform(-500, 500, 3)).round(3).tolist(),
+            "position": (np.array(around) + rng.uniform(-800, 800, 3)).round(3).tolist(),
             "frame": (frame / np.linalg.norm(frame)).tolist(),
             "velocity": rng.uniform(-200, 200, 3).round(3).tolist(),
             "face_angle": float(rng.uniform(-np.pi, np.pi)),
@@ -99,6 +102,37 @@ def tools(tmp_path_factory):
     return godot, [dotnet, str(build / "bin/Parity.dll")]
 
 
+# Where gravity pulls and how hard, on each kind of planet of comparison/tasks/shapes.json:
+# a sphere, a box, a torus and a hollow sphere (with another gravity inside).
+GRAVITY = [
+    ((0, 700, 0), (0, 1, 0), 1.0),  # above the sphere
+    ((0, 500, 1050), (0, 1, 0), 0.7),  # above the box
+    ((500, 500, 1050), (0.7071068, 0.7071068, 0), 0.7),  # off a corner of the box: straight from the corner
+    ((0, 300, 1800), (0, 1, 0), 1 - 100 / 600),  # 1 m above the torus, where its pull has faded
+    ((0, 0, 3150), (0, 0, -1), 1.0),  # outside the hollow sphere
+    ((100, 0, 3850), (-1, 0, 0), 0.6),  # in its cavity: up is toward the center, and gravity is weaker
+    ((0, -200, 3850), (0, 1, 0), 0.6),
+]
+
+
+def test_gravity_of_every_shape(tools, tmp_path):
+    godot, csharp = tools
+    task = ROOT / "comparison/tasks/shapes.json"
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps([{
+        "position": list(point), "frame": [0, 0, 0, 1], "velocity": [0, 0, 0], "face_angle": 0.0,
+        "on_ground": True, "waypoint": 0} for point, _, _ in GRAVITY]))
+    run([godot, "--headless", "--path", str(ROOT / "godot"), "--script", str(ROOT / "tests/parity/dump.gd"),
+         "--", str(task), str(cases), str(tmp_path / "godot.json")])
+    run([*csharp, str(task), str(cases), str(tmp_path / "unity.json")])
+    for engine in ("godot", "unity"):
+        found = json.loads((tmp_path / f"{engine}.json").read_text())["cases"]
+        for (point, up, strength), case in zip(GRAVITY, found):
+            assert case["up"] == pytest.approx(up, abs=1e-5), (engine, point)
+            assert case["strength"] == pytest.approx(strength, abs=1e-5), (engine, point)
+            assert not case["lost"]
+
+
 @pytest.mark.parametrize("path", TASKS, ids=lambda p: p.stem)
 def test_both_engines_compute_the_same(tools, tmp_path, path):
     godot, csharp = tools
@@ -115,5 +149,6 @@ def test_both_engines_compute_the_same(tools, tmp_path, path):
         assert one == other
     for number_, (one, other) in enumerate(zip(a["cases"], b["cases"])):
         assert one["lost"] == other["lost"], number_
+        assert one["strength"] == pytest.approx(other["strength"], abs=1e-6), number_
         assert one["up"] == pytest.approx(other["up"], abs=1e-5), number_
         assert one["observation"] == pytest.approx(other["observation"], abs=1e-4), number_
