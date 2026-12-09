@@ -379,11 +379,15 @@ How it works:
   godot --path . --scene res://rl_parkour/main.tscn -- --onnx=models/parkour_run1.onnx
   ```
 
-  Known problem: with this model of `rl_parkour`, `--onnx` does **not** reproduce what
-  the model does through the Python bridge (Mario runs to the side and falls, while the
-  same model reaches the goal every time over the bridge). The cause is not found. The
-  ONNX file gives the same actions as the model, and `--onnx` works for the comparison
-  scene, so check a policy of the other scenes before trusting it.
+  The shipped parkour model reaches the goal in every episode this way too. This was
+  not always so: the keys of `get_action_space()` used to be in the order `stick_x`,
+  `stick_y`, `button_a`, ... while gymnasium 1.0 (pinned in `requirements.txt`) sorts the
+  keys of a Dict space. A model outputs one value per action in the sorted order, so
+  inside Godot it pressed the wrong buttons: Mario ran to the side and fell, while the
+  same model reached the goal over the Python bridge. The keys are now written in
+  alphabetical order, and `tests/test_action_order.py` checks that every agent keeps
+  them so. A model trained with another gymnasium (older than 1.0 keeps the order of the
+  dictionary) would be the other way round, so train with the pinned versions.
 
   `--onnx` drives every agent of the scene with one policy. For the brawl, a
   policy per team goes in **Onnx Model Path** on each `TeamConfig` of the

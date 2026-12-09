@@ -84,13 +84,17 @@ func _ray_obs() -> Array:
 	raycast_sensor.global_rotation = Vector3(0.0, mario.face_angle - PI / 2.0, 0.0)
 	return raycast_sensor.get_observation()
 
+## The keys are in alphabetical order on purpose. A policy outputs one value per key, in
+## the order of the action space: gymnasium 1.0, which the training scripts pin, sorts the
+## keys, while the ONNX runner inside Godot follows this dictionary. If they disagree, the
+## same model presses other buttons in the engine than it did in training.
 func get_action_space() -> Dictionary:
 	return {
-		"stick_x": {"size": 1, "action_type": "continuous"},
-		"stick_y": {"size": 1, "action_type": "continuous"},
 		"button_a": {"size": 1, "action_type": "continuous"},
 		"button_b": {"size": 1, "action_type": "continuous"},
-		"button_z": {"size": 1, "action_type": "continuous"}
+		"button_z": {"size": 1, "action_type": "continuous"},
+		"stick_x": {"size": 1, "action_type": "continuous"},
+		"stick_y": {"size": 1, "action_type": "continuous"}
 	}
 
 func set_action(action) -> void:
