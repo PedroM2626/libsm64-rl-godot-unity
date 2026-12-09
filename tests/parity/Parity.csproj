@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Whatever the installed SDK ships with, so that nothing else is downloaded. -->
+    <TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="UnityShim.cs" />
+    <Compile Include="../../unity/Assets/ParkourRL/Scripts/Compare/CompareTask.cs" />
+  </ItemGroup>
+
+</Project>

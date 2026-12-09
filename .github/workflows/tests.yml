@@ -1,0 +1,36 @@
+name: 🧪 Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.5.2-stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: godot/requirements.txt
+
+      - name: Install the training requirements
+        run: |
+          pip install "torch>=2.3,<2.9" --index-url https://download.pytorch.org/whl/cpu
+          pip install -r godot/requirements.txt pytest matplotlib
+
+      - name: Download Godot
+        run: |
+          curl -sSfLo godot.zip "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Run the tests
+        run: python -m pytest tests -v
