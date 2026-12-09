@@ -202,6 +202,16 @@ Implemented in `rl_parkour/mario_agent.gd` (`set_action()` sets `RLMario.rl_*`).
   arrival (< 2 m). Falling (`y < -10`) only ends the episode, with no penalty. The
   step that ends the episode gets only the final reward.
 - **Episode end:** arrival, fall or 1000 frames (about 17 s).
+- **Trained model:** `models/parkour.zip` (PPO, 1M steps) reaches the goal in every
+  episode, in about 17 decisions, with the policy's mean or sampled actions.
+
+  ![A trained agent climbing the three platforms to the goal](../docs/godot_parkour.gif)
+
+  Play it through the Python bridge, which is also how the GIF was recorded:
+
+  ```bash
+  python rl_parkour/train.py --env_path export/win64/libsm64-godot-demo.exe --viz     --resume_model_path models/parkour.zip --inference --timesteps 2000
+  ```
 
 ### 5.2 `rl_chase`: chase
 
@@ -368,6 +378,12 @@ How it works:
   dotnet build "LibSM64 Godot RL.sln"
   godot --path . --scene res://rl_parkour/main.tscn -- --onnx=models/parkour_run1.onnx
   ```
+
+  Known problem: with this model of `rl_parkour`, `--onnx` does **not** reproduce what
+  the model does through the Python bridge (Mario runs to the side and falls, while the
+  same model reaches the goal every time over the bridge). The cause is not found. The
+  ONNX file gives the same actions as the model, and `--onnx` works for the comparison
+  scene, so check a policy of the other scenes before trusting it.
 
   `--onnx` drives every agent of the scene with one policy. For the brawl, a
   policy per team goes in **Onnx Model Path** on each `TeamConfig` of the
