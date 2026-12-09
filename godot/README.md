@@ -397,7 +397,13 @@ that version 2.7.2 of the original project uses. To compile by hand:
 
 2. Build [libsm64](https://github.com/libsm64/libsm64) and copy (do not move) the
    library from `extension/libsm64/dist/` to
-   `addons/libsm64_godot/extension/bin`.
+   `addons/libsm64_godot/extension/bin`. Its Makefile builds without optimization, and
+   the CI adds `-O2 -ffp-contract=off` to `CFLAGS` in it first: Mario then simulates
+   about 1.3 times as fast, with the same physics. Do the same to train quickly:
+
+   ```bash
+   sed -i 's/^CFLAGS := /CFLAGS := -O2 -ffp-contract=off /' extension/libsm64/Makefile
+   ```
 3. In the `extension` folder, run `scons target=template_debug` (debug) or
    `scons target=template_release` (release). On Windows with MinGW add
    `use_mingw=yes`.

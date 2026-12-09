@@ -77,6 +77,11 @@ runs:
       run: |
         cd extension/libsm64
         cc --version
+        # The Makefile builds without optimization, which makes Mario about 1.3 times as
+        # slow to simulate. -O2 gives the same physics (checked against -O0 in both
+        # engines); -ffp-contract=off keeps it the same on processors with fused multiply-add.
+        sed -i.bak 's/^CFLAGS := /CFLAGS := -O2 -ffp-contract=off /' Makefile
+        grep -q -- '-O2' Makefile
         if [[ "${{inputs.platform}}" == "web" ]]; then
             emmake make -j $(nproc) CC=emcc
         else
