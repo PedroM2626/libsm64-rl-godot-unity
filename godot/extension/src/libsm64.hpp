@@ -11,6 +11,7 @@
 #include <libsm64.h>
 
 class LibSM64MarioInputs;
+class LibSM64MarioState;
 class LibSM64SurfaceArray;
 
 class LibSM64 : public godot::Object {
