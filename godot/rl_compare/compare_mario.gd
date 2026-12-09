@@ -96,8 +96,15 @@ func tick(stick: Vector2, button_a: bool, button_b: bool, button_z: bool) -> voi
 	inputs.button_a = button_a
 	inputs.button_b = button_b
 	inputs.button_z = button_z
-	var output := LibSM64.mario_tick(_id, inputs)
-	var state: LibSM64MarioState = output[0]
+	# The mesh of Mario is only needed to draw him, and building it costs more than the tick.
+	var state: LibSM64MarioState
+	var mesh: Array
+	if _draw:
+		var output := LibSM64.mario_tick(_id, inputs)
+		state = output[0]
+		mesh = output[1]
+	else:
+		state = LibSM64.mario_tick_state(_id, inputs)
 
 	var moved_to := from_godot(state.position, _scale)
 	if task.has_planets():
@@ -108,7 +115,7 @@ func tick(stick: Vector2, button_a: bool, button_b: bool, button_z: bool) -> voi
 	face_angle = state.face_angle
 	action = state.action
 	if _draw:
-		_update_mesh(output[1], moved_to)
+		_update_mesh(mesh, moved_to)
 
 
 func on_ground() -> bool:

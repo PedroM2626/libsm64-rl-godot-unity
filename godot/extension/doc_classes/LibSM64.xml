@@ -133,6 +133,14 @@
 				[b]Note:[/b] This method should be called at the fixed rate of 30 times per second. See [member tick_delta_time].
 			</description>
 		</method>
+		<method name="mario_tick_state">
+			<return type="LibSM64MarioState" />
+			<param index="0" name="mario_id" type="int" />
+			<param index="1" name="mario_inputs" type="LibSM64MarioInputs" />
+			<description>
+				Like [method mario_tick], but returns only the new [LibSM64MarioState]. It does not build the arrays of Mario's mesh, which makes it cheaper when Mario is not drawn, as in training.
+			</description>
+		</method>
 		<method name="play_music">
 			<return type="void" />
 			<param index="0" name="player" type="int" enum="LibSM64.SeqPlayer" />

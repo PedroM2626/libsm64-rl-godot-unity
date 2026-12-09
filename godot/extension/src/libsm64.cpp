@@ -323,6 +323,18 @@ godot::Array LibSM64::mario_tick(int32_t p_mario_id, const godot::Ref<LibSM64Mar
 	return ret;
 }
 
+godot::Ref<LibSM64MarioState> LibSM64::mario_tick_state(int32_t p_mario_id, const godot::Ref<LibSM64MarioInputs> &p_mario_inputs) {
+	ERR_FAIL_COND_V(p_mario_id < 0, nullptr);
+	ERR_FAIL_NULL_V(p_mario_inputs, nullptr);
+
+	const struct SM64MarioInputs sm64_mario_inputs = p_mario_inputs->to_sm64();
+	struct SM64MarioState sm64_mario_state; // NOLINT(cppcoreguidelines-pro-type-member-init)
+	LibSM64MarioGeometry sm64_mario_geometry;
+	sm64_mario_tick(p_mario_id, &sm64_mario_inputs, &sm64_mario_state, sm64_mario_geometry.data());
+
+	return memnew(LibSM64MarioState(sm64_mario_state, scale_factor));
+}
+
 void LibSM64::mario_delete(int32_t p_mario_id) {
 	ERR_FAIL_COND(p_mario_id < 0);
 
@@ -549,6 +561,7 @@ void LibSM64::_bind_methods() {
 
 	godot::ClassDB::bind_method(godot::D_METHOD("mario_create", "position"), &LibSM64::mario_create);
 	godot::ClassDB::bind_method(godot::D_METHOD("mario_tick", "mario_id", "mario_inputs"), &LibSM64::mario_tick);
+	godot::ClassDB::bind_method(godot::D_METHOD("mario_tick_state", "mario_id", "mario_inputs"), &LibSM64::mario_tick_state);
 	godot::ClassDB::bind_method(godot::D_METHOD("mario_delete", "mario_id"), &LibSM64::mario_delete);
 	godot::ClassDB::bind_method(godot::D_METHOD("set_mario_action", "mario_id", "action"), &LibSM64::set_mario_action);
 	godot::ClassDB::bind_method(godot::D_METHOD("set_mario_action_arg", "mario_id", "action", "action_arg"), &LibSM64::set_mario_action_arg);
