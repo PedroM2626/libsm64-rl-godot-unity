@@ -1,71 +1,132 @@
-# Godot vs Unity on the same task
+# Godot vs Unity on the same tasks
 
-One parkour task, implemented twice, and one Python script that trains both with the same
-Stable-Baselines3 PPO. The two sides are
+Three tasks, each implemented twice, and one Python script that trains both engines with
+the same Stable-Baselines3 PPO. The two sides are
 [`godot/rl_compare`](../godot/rl_compare) and
 [`unity/Assets/ParkourRL/Scripts/Compare`](../unity/Assets/ParkourRL/Scripts/Compare).
 
-## The task
+The tasks are data, not code: each one is a JSON file that both engines read
+([`tasks/`](tasks)). Coordinates and units are those of libsm64 (100 units are 1 m).
 
-Run and jump over three platforms (two 2 m gaps, each platform 0.5 m higher than the one
-before) to reach the goal. Coordinates and the physics are those of libsm64.
+| Task | What it is | Size |
+|---|---|---|
+| `parkour` | Ten platforms with gaps and a narrow bridge | 10 waypoints, 400 decisions |
+| `galaxy` | Four small planets with Mario Galaxy gravity: Mario runs around them and jumps from one to the next | 8 waypoints, 400 decisions |
+| `bob` | Bob-omb Battlefield of Super Mario 64, from your own ROM, from the start to the top of the mountain | about 100 waypoints, 1,200 decisions |
+
+`bob` is not in the repository: the level belongs to Nintendo. Generate it from your own
+ROM (see [Bob-omb Battlefield](#bob-omb-battlefield)).
+
+## The setup
 
 | | |
 |---|---|
 | Agents | 8 Marios per engine instance, each on its own copy of the course |
-| Observations (13) | offset to the goal, position, velocity, facing (sin, cos), height above the floor, on the ground |
+| Observations (24) | where the next waypoint is and where the one after it is, Mario's velocity, facing, height above the floor, on the ground, ten ground probes around him, share of waypoints reached; the vectors are in Mario's own frame, so that the same policy works on a planet |
 | Actions (5, continuous) | stick x, stick y, and the buttons A, B and Z, held while positive |
 | Decision rate | every 4 libsm64 ticks (7.5 per second of game time) |
-| Reward | meters of progress toward the goal, -0.02 per decision, +10 at the goal, -2 for falling |
-| Episode end | goal (within 1.5 m), fall (below -5 m) or 300 decisions |
+| Reward | +0.01 per unit of progress toward the next waypoint (1 per meter), +1 for each waypoint, +10 at the goal |
+| Episode end | goal, fall, or the decision limit |
+
+There is no penalty for time, for each decision or for falling. A fall only ends the
+episode, which already costs all the reward still to be earned. The waypoints are there so
+that an agent that has not found the goal yet still has something to learn from.
+
+A decision counts as a success when its reward is above 5, which only the goal gives.
+"Course covered" is the share of waypoints reached.
 
 The constants live in `compare_task.gd` and `CompareTask.cs`, which must stay in step.
 
+### Galaxy gravity
+
+Each planet pulls Mario toward its center, so his "up" is away from the center of the
+nearest planet. libsm64 only knows one direction for gravity, so the code turns the
+planet around Mario instead: for every Mario, the triangles of the planets within 8 m of
+him are copied, rotated so that his local "up" becomes the world's, and loaded as his
+collision surfaces. This runs once per tick for each Mario, with the same double-precision
+math in the same order in both engines. A Mario farther than 15 m from every planet is
+lost.
+
 ## Is it really the same environment?
 
-`compare.py check` sends both engines the same random inputs and compares, episode by
-episode, every observation and reward:
+`compare.py check` sends both engines the same inputs and compares, decision by decision,
+every observation and reward. It runs with random inputs, and with a pilot that heads for
+the waypoints and so gets farther than random inputs can (`--pilot`), for about 12,000
+decisions per Mario:
 
-| | |
-|---|---|
-| Episodes played in both engines | 699 (23,578 decisions) |
-| Identical (tolerance 0.001) | 672 |
-| Different | 27, every one of them after Mario grabbed a ledge |
-| Episodes without a ledge grab | 611, none different |
+| Task | Inputs | Episodes played in both engines | Identical (tolerance 0.001) | Farthest it got |
+|---|---|---|---|---|
+| `parkour` | random | 504 | 504 | 0% of the waypoints |
+| `parkour` | pilot | 212 | 212 | 90% |
+| `galaxy` | random | 32 | 32 | 38% |
+| `galaxy` | pilot | 114 | 114 (102 reach the goal) | 88% |
+| `bob` | pilot | 16 | 16 | 54% |
 
-The one difference found is in climbing up from a ledge: the two projects ship different
-builds of libsm64, and after a ledge grab the one used by Godot gets Mario back on his
-feet sooner than the one used by Unity.
+All of the episodes are identical.
 
 ## Results
 
-Three seeds per engine, 1,000,000 steps each, same PPO settings (see `compare.py`):
+Same PPO settings in both engines (see `compare.py`), 5 seeds per engine (one for `bob`).
+Success is measured on 200 episodes played with the policy's mean action ("deterministic")
+and on 200 with actions sampled from the policy.
 
-![Share of training episodes that reach the goal, by engine](learning_curves.png)
+### Parkour (3,000,000 steps)
 
-| Engine | Seed | Success, deterministic | Success, sampled | Decisions per episode, sampled | Training time |
-|---|---|---|---|---|---|
-| Godot | 0 | 100% | 100% | 18 | 12 min |
-| Godot | 1 | 100% | 100% | 18 | 12 min |
-| Godot | 2 | 100% | 99.5% | 37 | 15 min |
-| Unity | 0 | 100% | 100% | 19 | 19 min |
-| Unity | 1 | 100% | 100% | 17 | 19 min |
-| Unity | 2 | 100% | 100% | 18 | 17 min |
+![Share of training episodes that reach the goal, by engine](learning_curves_parkour.png)
 
-- **Both engines learn the task**, in every run.
-- **A policy plays the same in the engine it never saw.** Each of the six models was
-  evaluated in the other engine: it reached the goal in every episode, and its
-  deterministic mean return matched the one from its own engine within 0.000001.
-- **Godot's mean curve is ahead** between about 300,000 and 600,000 steps. Three seeds are
-  too few to say how much of that is luck, and nothing here shows what causes it.
-- **Godot ran faster here**: with random actions, about 1,300 steps per second against
-  750 for Unity. The times above come from one Windows PC that was running other training
-  at the same moment, so read them as rough.
+| Engine | Seeds that learn it | Mean success, deterministic | Mean success, sampled | Training time |
+|---|---|---|---|---|
+| Godot | 5 of 5 | 100% | 92.1% | 59–78 min (104 with the PC busy) |
+| Unity | 3 of 5 | 60% | 46.1% | 56–61 min |
 
-The fall penalty matters. With -10 instead of -2, the first Godot run learned to stand
-still before the first gap (0% success after 1,000,000 steps) while the first Unity run
-learned the course. That Unity policy scored the same in Godot, so the environment was not
-what set them apart.
+Godot learned the course with every seed. Unity learned it with seeds 0, 1 and 2 (sampled
+success 66–93%), and with seeds 3 and 4 it stopped at about 68% of the course for the
+whole run. Five seeds are few: 3 of 5 against 5 of 5 can be luck, and nothing here shows
+what causes it.
+
+### Galaxy (1,000,000 steps)
+
+![Share of training episodes that reach the goal, by engine](learning_curves_galaxy.png)
+
+| Engine | Mean success, deterministic | Mean success, sampled | Training time |
+|---|---|---|---|
+| Godot | 82.5% | 99.9% | 41–57 min |
+| Unity | 85% | 100% | 27–37 min |
+
+Both engines learn it with every seed. Three of the ten runs (Godot seeds 0 and 1, Unity
+seed 1) have a mean action that stalls somewhere, so that their deterministic success is
+only 25–75% while their sampled success is 100%.
+
+### Bob-omb Battlefield (6,000,000 steps, one seed)
+
+![Share of training episodes that reach the goal, by engine](learning_curves_bob.png)
+
+| Engine | Success, deterministic | Success, sampled | Course covered, sampled | Training time |
+|---|---|---|---|---|
+| Godot | 0% | 18.5% | 77.1% | 195 min |
+| Unity | 0% | 20.5% | 75.6% | 155 min |
+
+The level is only partly learned: about one episode in five reaches the top with sampled
+actions. The deterministic policy gets to 91–94% of the course and runs out of time. More
+steps or more seeds would be needed to say more.
+
+### Speed
+
+Unity was faster, on average 1.3 times in parkour and 1.6 times in galaxy. The times come
+from one Windows PC that was running other training at the same moment, so read them as
+rough.
+
+## Bob-omb Battlefield
+
+```powershell
+python comparison\import_level.py godot\baserom.us.z64
+```
+
+This reads the level from the ROM (US version) and writes `comparison/tasks/local/bob.json`
+with its collision surfaces and a route from the start to the top. The folder is ignored by
+git. The route is found on a grid of the floor, and a waypoint is added wherever the
+straight line between two of them is not clear (no floor under it, or a wall at Mario's
+width). Use it as `--task bob` in the commands below.
 
 ## Running it
 
@@ -96,20 +157,31 @@ Then:
 ```powershell
 $godot = "godot\export\win64\libsm64-godot-demo.exe"
 $unity = "unity\Builds\CompareTask\CompareTask.exe"
-python comparison\compare.py check --godot $godot --unity $unity
-python comparison\compare.py train --engine godot --env $godot --seed 0
-python comparison\compare.py train --engine unity --env $unity --seed 0
-python comparison\compare.py report
+python comparison\compare.py check --task parkour --godot $godot --unity $unity
+python comparison\compare.py check --task galaxy --pilot --godot $godot --unity $unity
+python comparison\compare.py train --task parkour --engine godot --env $godot --seed 0 --timesteps 3000000
+python comparison\compare.py train --task parkour --engine unity --env $unity --seed 0 --timesteps 3000000
+python comparison\compare.py report --task parkour
 ```
 
-`train` runs 1,000,000 steps, then plays 200 episodes with the policy's mean action and 200
-with sampled actions. Models, episode logs and summaries go to `comparison/results/`
-(not versioned).
+`train` plays the 200 + 200 evaluation episodes when it ends. Models, episode logs and
+summaries go to `comparison/results/<task>/` (not versioned).
 
 To watch a trained policy in Godot (needs Godot .NET, see section 8 of the
 [Godot README](../godot/README.md)):
 
 ```powershell
-python comparison\compare.py export comparison\results\godot_seed0.zip comparison\results\policy.onnx
-godot --path godot --scene res://rl_compare/main.tscn -- --onnx=../comparison/results/policy.onnx
+python comparison\compare.py export comparison\results\parkour\godot_seed0.zip comparison\results\policy.onnx
+godot --path godot res://rl_compare/main.tscn -- --task=../comparison/tasks/parkour.json --onnx=../comparison/results/policy.onnx
 ```
+
+Adding `--write-movie out.avi --fixed-fps 60` before the scene records it, which is how the
+GIFs in the [README](../README.md) were made.
+
+## Tests
+
+`pytest tests` checks the task files, the level importer, the training scripts and that the
+task code of the two engines (observations, rewards, the planet math) gives the same
+numbers (`tests/parity` runs the Unity C# next to the GDScript). Physics, which needs the
+ROM and both engines, is what `compare.py check` above covers. Some tests need Godot or the
+.NET SDK and are skipped without them.

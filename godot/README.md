@@ -197,8 +197,10 @@ Implemented in `rl_parkour/mario_agent.gd` (`set_action()` sets `RLMario.rl_*`).
 - **Agent:** `MarioAgent` (`mario_agent.gd`) with `RLMario` (`rl_mario.gd`).
 - **Observation (41 values):** relative goal position (3), velocity (3), facing
   (1), action id (1), in the air (1), rays (32).
-- **Reward:** `-0.01 × distance` per step; **+10** on arrival (< 2 m); **-10** for
-  falling (`y < -10`). The step that ends the episode gets only the final reward.
+- **Reward:** `+0.5` per meter closer to the goal since the last decision (the same
+  is lost when moving away, so going back and forth earns nothing); **+10** on
+  arrival (< 2 m). Falling (`y < -10`) only ends the episode, with no penalty. The
+  step that ends the episode gets only the final reward.
 - **Episode end:** arrival, fall or 1000 frames (about 17 s).
 
 ### 5.2 `rl_chase`: chase
@@ -208,9 +210,10 @@ Implemented in `rl_parkour/mario_agent.gd` (`set_action()` sets `RLMario.rl_*`).
   `is_chaser` (its role) and a reference to the `enemy`.
 - **Observation (42 values):** relative enemy position (3), the same 6 state values
   as parkour, a **role flag** (1 = chaser, 0 = runner), rays (32).
-- **Reward:** chaser `-0.01 × distance` and **+10** for a catch (< 2 m while
-  pressing B or Z); runner `+0.01 × distance` and **-10** when caught; **-10** for
-  whoever falls.
+- **Reward:** chaser `+0.5` per meter closer to the runner and **+10** for a catch
+  (< 2 m while pressing B or Z); runner `+0.01 × distance` and **-10** when caught.
+  The runner also gets **-10** for falling: if falling were free, jumping off the arena
+  would be the way out of being caught. The chaser gets nothing for falling.
 - **Episode end:** catch, either agent falling or 900 frames (15 s), always for
   both agents at the same time.
 
@@ -230,8 +233,10 @@ Implemented in `rl_parkour/mario_agent.gd` (`set_action()` sets `RLMario.rl_*`).
   everything but the team.
 - **Reward:** `+1 × damage dealt`, `+5 × kills`, `-1 × damage taken`,
   `-5 × deaths` (adjustable weights: `damage_reward`, `kill_reward`,
-  `damage_taken_penalty`, `death_penalty`, `survival_reward`). Falling off the
-  arena counts as a death.
+  `damage_taken_penalty`, `death_penalty`, `survival_reward`), plus `0.1` per meter
+  closer to the nearest enemy (`approach_reward`; without it, a new policy never
+  lands a hit by chance and learns to stand still). Falling off the arena counts as
+  a death.
 - **Combat** (`brawl_env.gd`): attack with B or Z within `attack_range` after
   `attack_cooldown`; each hit does `damage_wedges` (1 by default). A match lasts
   until `max_episode_steps` (frames) or until at most one team is alive, and `done`

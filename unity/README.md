@@ -161,11 +161,11 @@ uses `mario_parkour_fast.yaml`.
 
 **Actions:** 2 continuous (joystick X, Y) and 1 discrete branch (jump).
 
-**Rewards:** -0.01 per physics step; progress toward the goal (1 per meter, negative
-when moving away) plus +2 for every new 2 m milestone; progress toward the next
-platform (2 per meter) plus +3 milestones, and -0.5 for drifting far back; +15
-for each platform reached; +50 at the goal; -5 for falling; between -5 and -2 on
-timeout (30 s), depending on the progress made.
+**Rewards:** progress toward the goal (1 per meter, negative when moving away) plus
++2 for every new 2 m milestone; progress toward the next platform (2 per meter) plus
++3 milestones; +15 for each platform reached; +50 at the goal. There is no penalty
+for each step, for falling or for the timeout (30 s): ending the episode already
+costs all the reward still to be earned.
 
 **Curriculum:** `mario_parkour.yaml` and `mario_parkour_fast.yaml` define the
 `spawn_lesson` environment parameter, which moves the spawn point farther from
@@ -216,11 +216,10 @@ ONNX files are for inference from Python, and the PPO and SAC ones also work wit
 crouch/stomp). libsm64 Marios do not collide with each other, so the attack
 buttons only change Mario's own movement.
 
-**Rewards:** -0.003 per physics step (-0.015 when standing still); progress toward the
-goal (3 per meter) plus +5 per new 1 m milestone; at the goal +50 plus a bonus
-for time and for beating the Mario's own record; falling costs 1 to 2 and a
-timeout (45 s) 5 to 8, less with more progress. There is no reward for beating
-rivals; the on-screen scoreboard only counts goals. Colors per model are set in
+**Rewards:** progress toward the goal (3 per meter) plus +5 per new 1 m milestone; at
+the goal +50 plus a bonus for time and for beating the Mario's own record. There is no
+penalty for each step, for falling or for the timeout (45 s), and no reward for
+beating rivals; the on-screen scoreboard only counts goals. Colors per model are set in
 the Inspector (`ppoColor`, `sacColor`, `dqnColor`).
 
 ### 3. Dreamer parkour (world model)
@@ -274,9 +273,9 @@ with CUDA, 256 without). The number of Marios is not a trainer argument: set
 
 **Actions:** the same as competitive parkour.
 
-**Rewards:** -0.002 per physics step; progress toward the goal (2.5 per meter) plus
-milestones of +3; a small speed bonus while setting a new closest distance; +50 at
-the goal plus a time bonus; -15 for falling; -5 on timeout (60 s).
+**Rewards:** progress toward the goal (2.5 per meter) plus milestones of +3; a small
+speed bonus while setting a new closest distance; +50 at the goal plus a time bonus.
+No penalty for each step, for falling or for the timeout (60 s).
 
 **TensorBoard metrics:** `world_model/{obs,reward,continue,kl,total}_loss`,
 `policy/{actor_loss,critic_loss,returns_mean}`, `Rewards/*`, `EpisodeLength/*`.
@@ -301,9 +300,9 @@ mlagents-learn config/team_battle_poca.yaml --run-id team_battle_v1
   (position X, Z and health, 30), own health (1).
 - **Actions:** 2 continuous and 3 discrete branches.
 - **Individual rewards:** +0.5 for landing a hit, -1 for being hit, -2 for being
-  eliminated, -5 more for wandering twice the arena radius away, -0.1 per
-  physics step outside the arena, 0.05 per meter gained on the nearest enemy (the
-  same is lost when moving away) and a time penalty of about 1.1 at most per battle.
+  eliminated, -5 more for wandering twice the arena radius away, and 0.05 per meter
+  gained on the nearest enemy (the same is lost when moving away). There is no penalty
+  for each step or for time.
 - **Team rewards:** +1 for each eliminated enemy; at the end the winner gets +10
   plus 0.25 per second left and the loser -3; a draw gives both +2.
 
@@ -332,8 +331,8 @@ It takes the same switches as `train_mario.ps1`.
 **Actions (5 continuous):** joystick X, joystick Y, jump, kick/punch,
 crouch/stomp. Buttons are pressed above 0.5.
 
-**Rewards:** small per-step terms for closing in (pursuer) or keeping away
-(fugitive). The pursuer wins by landing a kick (within 2 m) or a stomp (within
+**Rewards:** small terms for closing in (pursuer) or keeping away (fugitive), and
+-0.05 for each step outside the arena. The pursuer wins by landing a kick (within 2 m) or a stomp (within
 2.5 m): +8.8 for it and -9.2 for the fugitive. If the 30 s run out, the fugitive
 gets +6 and the pursuer -6.
 

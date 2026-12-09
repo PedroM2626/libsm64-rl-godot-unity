@@ -3,9 +3,13 @@
 Reinforcement Learning with **Super Mario 64's Mario physics** in two engines,
 Godot and Unity.
 
-![Trained agents jumping across platforms to reach a goal](docs/agents.gif)
+<p align="center">
+  <img src="docs/parkour.gif" alt="A trained agent jumping across platforms to reach the goal" width="49%">
+  <img src="docs/planets.gif" alt="Trained agents running between small planets with Mario Galaxy gravity" width="49%">
+</p>
 
-*A policy trained on the [comparison task](comparison), playing in Godot.*
+*Policies trained on the two [comparison tasks](comparison), playing in Godot: a course of
+platforms (left) and four small planets with Galaxy-style gravity (right).*
 
 This is **not** the game, a port of it or an emulator. Both projects use
 [libsm64](https://github.com/libsm64/libsm64), which exposes Mario's movement code
@@ -21,6 +25,30 @@ The two projects are independent: each has its own code, dependencies and
 documentation, and the commands in each document are relative to its folder.
 [`comparison/`](comparison) is the exception: it trains the same task in both
 engines and compares them (see [`comparison/README.md`](comparison/README.md)).
+
+## What has been trained
+
+The [comparison](comparison/README.md) tasks are where the two engines are measured
+against each other, with the same PPO and 5 seeds each:
+
+| Task | Godot | Unity |
+|---|---|---|
+| Parkour: ten platforms, 3M steps | learned by 5 of 5 seeds | learned by 3 of 5 seeds |
+| Planets with Mario Galaxy gravity, 1M steps | learned by 5 of 5 seeds | learned by 5 of 5 seeds |
+| Bob-omb Battlefield of Super Mario 64 (from your own ROM), 6M steps, 1 seed | reaches the top in 18.5% of the episodes | 20.5% |
+
+The scenarios of each project (parkour, chase, team battle) are only partly learned:
+the Godot parkour is solved, the Godot chase and team battle learn to approach and fight
+but fall a lot, and the Unity parkour reached the goal in 13% of the episodes after
+10M steps. The rewards have no penalty for each step, for falling or for time, because
+ending the episode already costs everything still to be earned; the exceptions are the
+competitive modes, where being hit or caught must cost more than dying.
+
+## Tests
+
+`pytest tests` runs the checks that need neither engine, and the ones that need Godot or
+the .NET SDK when they are installed (see [`comparison/README.md`](comparison/README.md#tests)).
+They also run in CI.
 
 ## Getting the code
 
