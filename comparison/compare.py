@@ -6,10 +6,13 @@
   python compare.py export results/parkour/godot_seed0.zip policy.onnx
 """
 import argparse
+import atexit
 import csv
 import json
 import pathlib
+import shutil
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -144,6 +147,59 @@ class UnityBackend:
         self.env.close()
 
 
+def _serve(connection, engine, exe, task, port, seed, speedup):
+    """Body of a worker process of ParallelBackend: one engine instance, driven by pipe."""
+    backend = BACKENDS[engine](exe, task, port, seed, speedup)
+    connection.send(backend.num_envs)
+    while True:
+        command, argument = connection.recv()
+        if command == "close":
+            backend.close()
+            return
+        connection.send(backend.reset() if command == "reset" else backend.step(argument))
+
+
+class ParallelBackend:
+    """Several instances of one engine, each with its share of the Marios, stepped together.
+
+    One instance runs its Marios one after the other on a single core, so a few of them
+    make better use of the machine. Each one is driven from a process of its own: the
+    Python side of an engine (parsing observations) would otherwise share one interpreter.
+    """
+
+    def __init__(self, engine, exe, tasks, ports, seeds, speedup):
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        self.pipes, self.workers = [], []
+        for task, port, seed in zip(tasks, ports, seeds):
+            ours, theirs = context.Pipe()
+            worker = context.Process(target=_serve, args=(theirs, engine, exe, task, port, seed, speedup),
+                                     daemon=True)
+            worker.start()
+            self.pipes.append(ours)
+            self.workers.append(worker)
+        self.sizes = [pipe.recv() for pipe in self.pipes]
+        self.num_envs = sum(self.sizes)
+
+    def reset(self):
+        for pipe in self.pipes:
+            pipe.send(("reset", None))
+        return np.concatenate([pipe.recv() for pipe in self.pipes])
+
+    def step(self, actions):
+        for pipe, part in zip(self.pipes, np.split(actions, np.cumsum(self.sizes)[:-1])):
+            pipe.send(("step", part))
+        results = [pipe.recv() for pipe in self.pipes]
+        return tuple(np.concatenate(column) for column in zip(*results))
+
+    def close(self):
+        for pipe in self.pipes:
+            pipe.send(("close", None))
+        for worker in self.workers:
+            worker.join(30)
+
+
 BACKENDS = {"godot": GodotBackend, "unity": UnityBackend}
 DEFAULT_PORTS = {"godot": 11300, "unity": 5900}
 DEFAULT_SPEEDUPS = {"godot": 32, "unity": 20}
@@ -253,8 +309,22 @@ def evaluate(model, env, waypoints, deterministic, episodes_per_env=25):
             "mean_return": float(values[:, 0].mean()), "mean_length": float(values[:, 1].mean())}
 
 
-def make_env(engine, exe, task, port, seed, speedup):
-    return TaskVecEnv(BACKENDS[engine](pathlib.Path(exe).resolve(), task, port, seed, speedup))
+def make_env(engine, exe, task, port, seed, speedup, processes=1):
+    """The Marios of the task in one engine instance, or shared by `processes` of them."""
+    exe = pathlib.Path(exe).resolve()
+    if processes == 1:
+        return TaskVecEnv(BACKENDS[engine](exe, task, port, seed, speedup))
+    data = load_task(task)
+    if data["agents"] % processes:
+        sys.exit(f"The {data['agents']} Marios of the task do not divide among {processes} processes")
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="compare_"))
+    atexit.register(shutil.rmtree, folder, True)
+    tasks = []
+    for k in range(processes):
+        tasks.append(folder / f"{k}.json")
+        tasks[k].write_text(json.dumps(dict(data, agents=data["agents"] // processes)), encoding="utf-8")
+    return TaskVecEnv(ParallelBackend(engine, exe, tasks, [port + k for k in range(processes)],
+                                      [seed + 1000 * k for k in range(processes)], speedup))
 
 
 def train(args):
@@ -267,7 +337,7 @@ def train(args):
     out.mkdir(parents=True, exist_ok=True)
     name = f"{args.engine}_seed{args.seed}"
     env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + args.seed,
-                   args.seed, args.speedup or DEFAULT_SPEEDUPS[args.engine])
+                   args.seed, args.speedup or DEFAULT_SPEEDUPS[args.engine], args.processes)
     try:
         if args.resume:
             model = PPO.load(args.resume, env=env, device="cpu")
@@ -548,6 +618,8 @@ def main(argv=None):
     sub.add_argument("--resume", type=pathlib.Path, help="Continue training this model")
     sub.add_argument("--timesteps", type=int, default=1_000_000)
     sub.add_argument("--speedup", type=int, default=None)
+    sub.add_argument("--processes", type=int, default=1,
+                     help="Instances of the engine to share the Marios of the task (faster on many cores)")
     sub.add_argument("--port", type=int, default=None)
     sub.add_argument("--out", type=pathlib.Path)
     sub.set_defaults(run=train)
