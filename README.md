@@ -8,8 +8,13 @@ Godot and Unity.
   <img src="docs/planets.gif" alt="Trained agents running between small planets with Mario Galaxy gravity" width="49%">
 </p>
 
-*Policies trained on the two [comparison tasks](comparison), playing in Godot: a course of
-platforms (left) and four small planets with Galaxy-style gravity (right).*
+<p align="center">
+  <img src="docs/shapes.gif" alt="Trained agents crossing a box, a torus and a hollow planet, each with its own gravity" width="75%">
+</p>
+
+*Policies trained on the [comparison tasks](comparison), playing in Godot: a course of
+platforms (top left), four small planets with Galaxy-style gravity (top right) and a box,
+a torus and a hollow planet with different gravity strengths (bottom).*
 
 This is **not** the game, a port of it or an emulator. Both projects use
 [libsm64](https://github.com/libsm64/libsm64), which exposes Mario's movement code

@@ -130,6 +130,8 @@ only 25–75% while their sampled success is 100%.
 | Godot | 0% | 90% | 95.2% | 97 min |
 | Unity | 50% | 88.5% | 94.9% | 54 min |
 
+![Agents trained in Unity, playing in Godot: they cross the box, the torus and the hollow planet](../docs/shapes.gif)
+
 Both engines learn to cross the sphere, the box, the torus and the hollow planet and to
 reach the goal inside it about nine times in ten with sampled actions. As in the other
 tasks the deterministic policy can stall (Godot's never reaches the goal), and one seed
@@ -154,6 +156,31 @@ Unity was faster, on average 1.3 times in parkour and 1.6 times in galaxy. The t
 from one Windows PC that was running other training at the same moment, so read them as
 rough.
 
+One engine instance steps its Marios one after the other on a single core, so
+`train --processes N` starts N instances, each with a share of the task's Marios, and steps
+them at the same time. The Marios stay the same in number (8 by default, which must divide
+by N), so the PPO settings and the learning do not change. Steps per second of the
+environment alone (random actions, one i9 with 32 threads, noisy):
+
+| Marios | Instances | Godot | Unity (time scale 100) |
+|---|---|---|---|
+| 8 | 1 | 1,700–1,950 | 2,100–2,450 |
+| 8 | 4 | 2,700 | 3,060 |
+| 32 | 1 | 2,270 | 3,130 |
+| 32 | 8 | 6,570 | 8,020 |
+
+With the 8 Marios of the tasks the gain is about 1.5 times, because each instance is left
+with two; more Marios (change `agents` in the task file, which also changes the size of
+every PPO update) make it larger. In Unity, with 8 Marios and the default time scale of 20,
+more instances did not help (about 1,260 steps per second with 1, 2, 4 or 8), and 100 did,
+so pass `--speedup 100` together with `--processes`. A 40,000-step run with 4 instances works from start to evaluation in both engines; a full-length training with them was not repeated.
+PPO's own update is a single thread on top of this and was not sped up.
+
+Another cost was in Godot: `LibSM64.mario_tick` copies Mario's mesh, about a thousand
+triangles, into Godot arrays on every tick, whether or not anyone draws it. The new
+`LibSM64.mario_tick_state` returns only the state and the comparison uses it when running
+without a window: about 15% more steps per second (1,690 to 1,940, median of five runs). The
+physics are the same: `compare.py check` still finds every episode identical in both engines.
 ## Bob-omb Battlefield
 
 ```powershell
@@ -199,6 +226,8 @@ python comparison\compare.py check --task parkour --godot $godot --unity $unity
 python comparison\compare.py check --task galaxy --pilot --godot $godot --unity $unity
 python comparison\compare.py train --task parkour --engine godot --env $godot --seed 0 --timesteps 3000000
 python comparison\compare.py train --task parkour --engine unity --env $unity --seed 0 --timesteps 3000000
+# faster, with the Marios shared among 4 instances of the player
+python comparison\compare.py train --task parkour --engine unity --env $unity --seed 0 --timesteps 3000000 --processes 4 --speedup 100
 python comparison\compare.py report --task parkour
 ```
 
