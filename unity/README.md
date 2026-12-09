@@ -222,6 +222,13 @@ penalty for each step, for falling or for the timeout (45 s), and no reward for
 beating rivals; the on-screen scoreboard only counts goals. Colors per model are set in
 the Inspector (`ppoColor`, `sacColor`, `dqnColor`).
 
+**Result so far:** not learned. After 1,000,000 steps with the rewards above (SB3 PPO, SAC
+and DQN, one run), none of the three policies reached the goal in 200 evaluation
+episodes: no episode ended with the goal bonus. What they learned is to pile up progress
+reward quickly (about 190 for PPO in 19 decisions) and then end the episode, and PPO's
+evaluation episodes were all the same. Whether that run is a shortcut or an unfinished
+route was not looked into.
+
 ### 3. Dreamer parkour (world model)
 
 `train_dreamer.py` is a **simplified Dreamer**, not DreamerV3: the latent state is
@@ -256,6 +263,10 @@ python train_dreamer.py --time-scale 3.0
 `.\train_dreamer_multiagent.ps1` runs it with settings for a large GPU (batch 2048
 with CUDA, 256 without). The number of Marios is not a trainer argument: set
 **Agent Count** on the `DreamerEnvironment` object of the scene.
+
+**Result so far:** not learned. The run was stopped at about 400,000 steps (4 parallel
+Marios, about 4,000 steps per minute) and the last saved actor reached the goal in none of
+100 evaluation episodes.
 
 **Observations (47):**
 
@@ -335,6 +346,9 @@ crouch/stomp. Buttons are pressed above 0.5.
 -0.05 for each step outside the arena. The pursuer wins by landing a kick (within 2 m) or a stomp (within
 2.5 m): +8.8 for it and -9.2 for the fugitive. If the 30 s run out, the fugitive
 gets +6 and the pursuer -6.
+
+**Result so far:** the pursuer learned: it catches the fugitive in 55% of the episodes,
+against 0% for random actions. The fugitive's side was not measured.
 
 SAC updates the networks very often. To keep Unity responsive, the config uses
 `time_scale: 1.0` and `steps_per_update: 4`, and the agents decide every 8 physics

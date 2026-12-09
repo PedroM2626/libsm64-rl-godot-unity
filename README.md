@@ -40,7 +40,9 @@ against each other, with the same PPO and 5 seeds each:
 The scenarios of each project (parkour, chase, team battle) are only partly learned:
 the Godot parkour is solved, the Godot chase and team battle learn to approach and fight
 but fall a lot, and the Unity parkour reached the goal in 13% of the episodes after
-10M steps. The rewards have no penalty for each step, for falling or for time, because
+10M steps. The Unity chase pursuer learned (it catches the fugitive in 55% of the
+episodes, against 0% for random actions), the Unity team battle gave no clear result, and
+the Unity competitive parkour (1M steps) and Dreamer (400k steps) never reached the goal. The rewards have no penalty for each step, for falling or for time, because
 ending the episode already costs everything still to be earned; the exceptions are the
 competitive modes, where being hit or caught must cost more than dying.
 
