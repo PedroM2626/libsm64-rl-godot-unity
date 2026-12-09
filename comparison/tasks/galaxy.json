@@ -1,0 +1,28 @@
+{
+  "name": "galaxy",
+  "agents": 8,
+  "ticks_per_decision": 4,
+  "max_decisions": 400,
+  "spawn": [0, 610, 0],
+  "waypoint_radius": 200,
+  "fall_below": -1000000,
+  "death_floor": -1000000,
+  "rewards": {"progress": 0.01, "step": 0.0, "waypoint": 1.0, "goal": 10.0, "fall": 0.0},
+  "waypoints": [
+    {"p": [0, 424, 424]},
+    {"p": [0, 0, 600]},
+    {"p": [0, 0, 850]},
+    {"p": [352, 176, 1903]},
+    {"p": [507, 253, 2102]},
+    {"p": [800, 400, 2980]},
+    {"p": [800, 400, 3320]},
+    {"p": [800, 800, 3720]}
+  ],
+  "boxes": [],
+  "planets": [
+    {"center": [0, 0, 0], "radius": 600},
+    {"center": [0, 0, 1450], "radius": 600},
+    {"center": [800, 400, 2480], "radius": 500},
+    {"center": [800, 400, 3720], "radius": 400}
+  ]
+}

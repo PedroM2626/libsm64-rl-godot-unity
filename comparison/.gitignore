@@ -1,1 +1,3 @@
 results/
+# Levels read from your own ROM by import_level.py: not to be shared.
+tasks/local/

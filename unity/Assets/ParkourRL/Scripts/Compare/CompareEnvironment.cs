@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using LibSM64;
 using Unity.MLAgents;
 using Unity.MLAgents.Actuators;
@@ -8,13 +9,14 @@ using UnityEngine;
 namespace ParkourRL
 {
     /// <summary>
-    /// Scene of the engine comparison (see comparison/README.md). Builds the course, spawns
-    /// the agents and steps the Academy once every CompareTask.TicksPerDecision libsm64 ticks.
+    /// Scene of the engine comparison (see comparison/README.md). "--task file" selects one of
+    /// comparison/tasks. Each physics step is one libsm64 tick, and the Academy is stepped
+    /// once every ticks_per_decision of them.
     /// </summary>
-    [DefaultExecutionOrder(100)] // SM64Context (-100) ticks every Mario first.
     public class CompareEnvironment : MonoBehaviour
     {
         private readonly List<CompareAgent> agents = new List<CompareAgent>();
+        private CompareTask task;
         private int ticks;
         private bool started;
         private bool restart;
@@ -25,9 +27,30 @@ namespace ParkourRL
             Academy.Instance.AutomaticSteppingEnabled = false;
             Academy.Instance.OnEnvironmentReset += () => restart = true;
 
-            BuildCourse();
-            for (int i = 0; i < CompareTask.Agents; i++)
+            task = CompareTask.Load(TaskPath());
+            SM64Native.Init();
+            // Every Mario shares the static surfaces: libsm64 Marios do not collide with each other.
+            var vertices = new int[9 * task.Types.Count];
+            for (int i = 0; i < task.Triangles.Count; i++)
+            {
+                Vector3 vertex = CompareTask.Rounded(task.Triangles[i]);
+                vertices[3 * i] = (int)vertex.x;
+                vertices[3 * i + 1] = (int)vertex.y;
+                vertices[3 * i + 2] = (int)vertex.z;
+            }
+            SM64Native.LoadStaticSurfaces(vertices, task.Types.ToArray());
+
+            for (int i = 0; i < task.Agents; i++)
                 agents.Add(SpawnAgent(i));
+        }
+
+        private static string TaskPath()
+        {
+            var arguments = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i < arguments.Length - 1; i++)
+                if (arguments[i] == "--task")
+                    return arguments[i + 1];
+            return Path.Combine(Application.dataPath, "../../comparison/tasks/parkour.json"); // in the Editor
         }
 
         void FixedUpdate()
@@ -42,7 +65,9 @@ namespace ParkourRL
             }
             else if (started)
             {
-                if (++ticks < CompareTask.TicksPerDecision)
+                foreach (var agent in agents)
+                    agent.Tick();
+                if (++ticks < task.TicksPerDecision)
                     return;
                 foreach (var agent in agents)
                     agent.FinishDecision();
@@ -55,15 +80,14 @@ namespace ParkourRL
             Academy.Instance.EnvironmentStep(); // the new actions drive the next ticks
         }
 
-        private static CompareAgent SpawnAgent(int index)
+        private CompareAgent SpawnAgent(int index)
         {
-            var offset = new Vector3(index * CompareTask.EnvSpacing, 0f, 0f);
             var go = new GameObject($"CompareMario_{index}");
             go.SetActive(false);
-            go.transform.position = CompareTask.ToUnity(offset + CompareTask.Spawn);
 
             var agent = go.AddComponent<CompareAgent>();
-            agent.offset = offset;
+            agent.task = task;
+            agent.mario = new CompareMario(task, index);
 
             var parameters = go.GetComponent<BehaviorParameters>();
             if (parameters == null)
@@ -71,43 +95,17 @@ namespace ParkourRL
             parameters.BehaviorName = "CompareMario";
             parameters.BrainParameters.VectorObservationSize = CompareTask.ObservationSize;
             parameters.BrainParameters.NumStackedVectorObservations = 1;
-            parameters.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(5);
+            parameters.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(CompareTask.ActionSize);
 
-            go.AddComponent<MarioInputProvider>();
-            go.AddComponent<SM64Mario>();
             go.SetActive(true);
             return agent;
         }
 
-        // The course must exist before the first Mario, whose creation loads the surfaces.
-        private static void BuildCourse()
+        void OnApplicationQuit()
         {
-            for (int i = 0; i < CompareTask.Agents; i++)
-            {
-                var offset = new Vector3(i * CompareTask.EnvSpacing, 0f, 0f);
-                foreach (var (center, size) in CompareTask.Platforms)
-                    AddBox($"Platform_{i}", offset + center, size);
-            }
-
-            float margin = CompareTask.DeathFloorMargin;
-            float minX = -margin;
-            float maxX = (CompareTask.Agents - 1) * CompareTask.EnvSpacing + margin;
-            float minZ = -margin;
-            float maxZ = CompareTask.Goal.z + margin;
-            AddBox("DeathFloor",
-                new Vector3((minX + maxX) / 2f, CompareTask.DeathFloorY - 0.5f, (minZ + maxZ) / 2f),
-                new Vector3(maxX - minX, 1f, maxZ - minZ));
-        }
-
-        private static void AddBox(string name, Vector3 center, Vector3 size)
-        {
-            var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            box.name = name;
-            box.transform.position = CompareTask.ToUnity(center);
-            box.transform.localScale = size;
-            DestroyImmediate(box.GetComponent<BoxCollider>());
-            box.AddComponent<MeshCollider>().sharedMesh = box.GetComponent<MeshFilter>().sharedMesh;
-            box.AddComponent<SM64StaticTerrain>();
+            foreach (var agent in agents)
+                agent.mario.Despawn();
+            SM64Native.Terminate();
         }
     }
 }

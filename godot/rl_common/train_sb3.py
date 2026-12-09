@@ -57,6 +57,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, default=0, help="seed of the experiment")
     parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="First port to talk to the game on (default 11008). Give each simultaneous training its own.",
+    )
+    parser.add_argument(
         "--resume_model_path",
         default=None,
         type=str,
@@ -199,6 +205,7 @@ def main(argv: Optional[List[str]] = None, default_scene: Optional[str] = None):
         seed=args.seed,
         n_parallel=args.n_parallel,
         speedup=args.speedup,
+        **({} if args.port is None else {"port": args.port}),
         **scene_arguments(args.env_path, args.scene),
     )
     env = VecMonitor(env)

@@ -1,9 +1,9 @@
-"""Same task, same PPO, two engines. See comparison/README.md.
+"""Same tasks, same PPO, two engines. See comparison/README.md.
 
-  python compare.py check --godot <exe> --unity <exe>
-  python compare.py train --engine godot --env <exe> --seed 0
-  python compare.py report
-  python compare.py export results/godot_seed0.zip policy.onnx
+  python compare.py check --task parkour --godot <exe> --unity <exe>
+  python compare.py train --task parkour --engine godot --env <exe> --seed 0
+  python compare.py report --task parkour
+  python compare.py export results/parkour/godot_seed0.zip policy.onnx
 """
 import argparse
 import csv
@@ -20,17 +20,27 @@ from stable_baselines3.common.vec_env.base_vec_env import VecEnv
 
 HERE = pathlib.Path(__file__).resolve().parent
 RESULTS = HERE / "results"
-OBSERVATION_SIZE = 13
+# As in compare_task.gd and CompareTask.cs. The last observation is the share of the
+# waypoints already reached.
+OBSERVATION_SIZE = 24
 ACTION_SIZE = 5
-# As in the two compare_task files.
-MAX_DECISIONS = 300
-POSITION_SCALE = 20.0
-PLATFORMS = (((0.0, -0.5, 0.0), (8.0, 1.0, 8.0)),
-             ((0.0, 0.0, 9.0), (6.0, 1.0, 6.0)),
-             ((0.0, 0.5, 17.0), (6.0, 1.0, 6.0)))
 ENGINES = ("godot", "unity")
 # The reward of a decision is above this only when it reaches the goal.
 SUCCESS_REWARD = 5.0
+
+
+def find_task(name):
+    """A task file, given as a path or as the name of a file in tasks/ or tasks/local/."""
+    for path in (pathlib.Path(name), HERE / "tasks" / f"{name}.json",
+                 HERE / "tasks" / "local" / f"{name}.json"):
+        if path.is_file():
+            return path.resolve()
+    sys.exit(f"No task file for {name!r}")
+
+
+def load_task(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
 
 PPO_SETTINGS = dict(
     n_steps=256,
@@ -48,14 +58,14 @@ PPO_SETTINGS = dict(
 class GodotBackend:
     """godot/rl_compare, exported to a binary, driven through godot-rl."""
 
-    def __init__(self, exe, port, seed, speedup):
+    def __init__(self, exe, task, port, seed, speedup):
         from godot_rl.core.godot_env import GodotEnv
 
         sys.path.insert(0, str(HERE.parent / "godot"))
         from rl_common.launch import scene_arguments
 
         self.env = GodotEnv(env_path=str(exe), port=port, seed=seed, speedup=speedup,
-                            show_window=False, convert_action_space=True,
+                            show_window=False, convert_action_space=True, task=str(task),
                             **scene_arguments(str(exe), "res://rl_compare/main.tscn"))
         self.num_envs = self.env.num_envs
 
@@ -79,14 +89,15 @@ class GodotBackend:
 class UnityBackend:
     """The CompareTask player, driven through the ML-Agents low level API."""
 
-    def __init__(self, exe, port, seed, speedup):
+    def __init__(self, exe, task, port, seed, speedup):
         from mlagents_envs.environment import UnityEnvironment
         from mlagents_envs.side_channel.engine_configuration_channel import (
             EngineConfigurationChannel)
 
         channel = EngineConfigurationChannel()
         self.env = UnityEnvironment(file_name=str(exe), base_port=port, seed=seed,
-                                    no_graphics=True, side_channels=[channel])
+                                    no_graphics=True, side_channels=[channel],
+                                    additional_args=["--task", str(task)])
         channel.set_configuration_parameters(time_scale=float(speedup), target_frame_rate=-1)
         self.env.reset()
         self.behavior = next(iter(self.env.behavior_specs))
@@ -174,125 +185,174 @@ class TaskVecEnv(VecEnv):
         return [False] * len(self._get_indices(indices))
 
 
+class Episodes:
+    """Adds up what each Mario does until his episode ends."""
+
+    def __init__(self, count, waypoints):
+        self.waypoints = waypoints
+        self.returns = np.zeros(count)
+        self.lengths = np.zeros(count, dtype=int)
+        self.reached = np.zeros(count)
+
+    def step(self, observations, rewards, dones):
+        """Returns {Mario: (return, length, success, share of the waypoints)} of the finished."""
+        self.returns += rewards
+        self.lengths += 1
+        finished = {}
+        for i in np.flatnonzero(dones):
+            success = rewards[i] > SUCCESS_REWARD
+            # The observation of a finished Mario is already the first of his next episode.
+            share = 1.0 if success else self.reached[i]
+            finished[i] = (float(self.returns[i]), int(self.lengths[i]), bool(success), float(share))
+            self.returns[i] = self.lengths[i] = self.reached[i] = 0
+        self.reached = np.maximum(self.reached, observations[:, -1])
+        return finished
+
+
 class EpisodeLog(BaseCallback):
     """One CSV row per finished episode."""
 
-    def __init__(self, path):
+    def __init__(self, path, waypoints):
         super().__init__()
         self.path = path
+        self.waypoints = waypoints
 
     def _on_training_start(self):
         self.file = open(self.path, "w", newline="", encoding="utf-8")
         self.writer = csv.writer(self.file)
-        self.writer.writerow(["timesteps", "return", "length", "success"])
-        self.returns = np.zeros(self.training_env.num_envs)
-        self.lengths = np.zeros(self.training_env.num_envs, dtype=int)
+        self.writer.writerow(["timesteps", "return", "length", "success", "progress"])
+        self.episodes = Episodes(self.training_env.num_envs, self.waypoints)
 
     def _on_step(self):
-        rewards, dones = self.locals["rewards"], self.locals["dones"]
-        self.returns += rewards
-        self.lengths += 1
-        for i in np.flatnonzero(dones):
-            self.writer.writerow([self.num_timesteps, round(float(self.returns[i]), 3),
-                                  int(self.lengths[i]), int(rewards[i] > SUCCESS_REWARD)])
-            self.returns[i] = 0.0
-            self.lengths[i] = 0
+        finished = self.episodes.step(self.locals["new_obs"], self.locals["rewards"], self.locals["dones"])
+        for value, length, success, share in finished.values():
+            self.writer.writerow([self.num_timesteps, round(value, 3), length, int(success),
+                                  round(share, 4)])
         return True
 
     def _on_training_end(self):
         self.file.close()
 
 
-def evaluate(model, env, deterministic, episodes_per_env=25):
+def evaluate(model, env, waypoints, deterministic, episodes_per_env=25):
     """Each Mario contributes the same number of episodes, so short ones are not favored."""
     observations = env.reset()
     counts = np.zeros(env.num_envs, dtype=int)
-    returns = np.zeros(env.num_envs)
-    lengths = np.zeros(env.num_envs, dtype=int)
+    episodes = Episodes(env.num_envs, waypoints)
     finished = []
     while counts.min() < episodes_per_env:
         actions, _ = model.predict(observations, deterministic=deterministic)
         observations, rewards, dones, _ = env.step(actions)
-        returns += rewards
-        lengths += 1
-        for i in np.flatnonzero(dones):
+        for i, episode in episodes.step(observations, rewards, dones).items():
             if counts[i] < episodes_per_env:
-                finished.append((returns[i], lengths[i], rewards[i] > SUCCESS_REWARD))
+                finished.append(episode)
                 counts[i] += 1
-            returns[i] = 0.0
-            lengths[i] = 0
     values = np.array(finished, dtype=float)
     return {"episodes": len(values), "success_rate": float(values[:, 2].mean()),
+            "progress": float(values[:, 3].mean()),
             "mean_return": float(values[:, 0].mean()), "mean_length": float(values[:, 1].mean())}
 
 
-def make_env(engine, exe, port, seed, speedup):
-    return TaskVecEnv(BACKENDS[engine](pathlib.Path(exe).resolve(), port, seed, speedup))
+def make_env(engine, exe, task, port, seed, speedup):
+    return TaskVecEnv(BACKENDS[engine](pathlib.Path(exe).resolve(), task, port, seed, speedup))
 
 
 def train(args):
     import torch
 
     torch.set_num_threads(1)
-    args.out.mkdir(parents=True, exist_ok=True)
+    task = find_task(args.task)
+    waypoints = len(load_task(task)["waypoints"])
+    out = (args.out or RESULTS) / task.stem
+    out.mkdir(parents=True, exist_ok=True)
     name = f"{args.engine}_seed{args.seed}"
-    env = make_env(args.engine, args.env, args.port or DEFAULT_PORTS[args.engine] + args.seed,
+    env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + args.seed,
                    args.seed, args.speedup or DEFAULT_SPEEDUPS[args.engine])
     try:
-        model = PPO("MlpPolicy", env, seed=args.seed, device="cpu", verbose=0, **PPO_SETTINGS)
+        if args.resume:
+            model = PPO.load(args.resume, env=env, device="cpu")
+        else:
+            model = PPO("MlpPolicy", env, seed=args.seed, device="cpu", verbose=0, **PPO_SETTINGS)
         start = time.time()
-        model.learn(args.timesteps, callback=EpisodeLog(args.out / f"{name}.csv"))
+        model.learn(args.timesteps, callback=EpisodeLog(out / f"{name}.csv", waypoints))
         seconds = time.time() - start
-        model.save(args.out / f"{name}.zip")
+        model.save(out / f"{name}.zip")
         summary = {
-            "engine": args.engine, "seed": args.seed, "timesteps": int(model.num_timesteps),
-            "train_seconds": round(seconds, 1),
-            "deterministic": evaluate(model, env, True),
-            "stochastic": evaluate(model, env, False),
+            "task": task.stem, "engine": args.engine, "seed": args.seed,
+            "timesteps": int(model.num_timesteps), "train_seconds": round(seconds, 1),
+            "deterministic": evaluate(model, env, waypoints, True),
+            "stochastic": evaluate(model, env, waypoints, False),
         }
     finally:
         env.close()
-    (args.out / f"{name}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    (out / f"{name}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
 
 def play(args):
     """Evaluates a trained model in either engine, whichever it was trained in."""
-    env = make_env(args.engine, args.env, DEFAULT_PORTS[args.engine] + 80, 0,
+    task = find_task(args.task)
+    waypoints = len(load_task(task)["waypoints"])
+    env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + 80, 0,
                    DEFAULT_SPEEDUPS[args.engine])
     try:
         model = PPO.load(args.checkpoint, device="cpu")
-        summary = {"checkpoint": args.checkpoint.name, "engine": args.engine,
-                   "deterministic": evaluate(model, env, True),
-                   "stochastic": evaluate(model, env, False)}
+        summary = {"checkpoint": args.checkpoint.name, "engine": args.engine, "task": task.stem,
+                   "deterministic": evaluate(model, env, waypoints, True),
+                   "stochastic": evaluate(model, env, waypoints, False)}
     finally:
         env.close()
     print(json.dumps(summary, indent=2))
 
 
-def episode_actions(mario, episode):
+def episode_actions(mario, episode, length):
     """Random inputs held for a few decisions. The same in both engines for the n-th episode of
     a Mario, whenever it starts, so one difference does not spread to the episodes after it."""
     rng = np.random.default_rng((mario, episode))
     actions = []
-    while len(actions) < MAX_DECISIONS:
+    while len(actions) < length:
         action = rng.uniform(-1.0, 1.0, ACTION_SIZE).astype(np.float32)
+        # Push forward more often than not, to get past the start of the course.
+        if rng.random() < 0.6:
+            action[1] = abs(action[1])
         actions += [action] * int(rng.integers(1, 8))
     return actions
 
 
-def replay(engine, exe, decisions, port, speedup):
-    """Returns {(mario, episode): [(observation or None for the last one, reward), ...]}."""
-    env = make_env(engine, exe, port, 0, speedup)
+def pilot(observation, mario, rng):
+    """Inputs that head for the next waypoint, clumsier for each following Mario."""
+    # The stick points the opposite way of the axes of the observations.
+    target = -observation[[0, 2]]
+    target = target / max(np.linalg.norm(target), 1e-6) + rng.normal(0.0, 0.1 * mario, 2)
+    on_ground, ground_ahead, height = observation[12] > 0.5, observation[13], observation[1]
+    jump = on_ground and (ground_ahead < -0.15 or height > 0.04 or rng.random() < 0.01 * mario)
+    return np.array([*np.clip(target, -1.0, 1.0), 1.0 if jump else -1.0, -1.0, -1.0], dtype=np.float32)
+
+
+def replay(engine, exe, task, decisions, port, speedup, drive=False, recorded=None):
+    """Plays the same inputs in an engine: random ones, or the pilot's, or recorded ones.
+
+    Returns ({(mario, episode): [(observation or None for the last one, reward), ...]},
+    the inputs of every decision).
+    """
+    length = load_task(task)["max_decisions"]
+    env = make_env(engine, exe, task, port, 0, speedup)
     try:
-        env.reset()
+        observations = env.reset()
         count = env.num_envs
         episode = [0] * count
-        script = [episode_actions(i, 0) for i in range(count)]
+        script = [episode_actions(i, 0, length) for i in range(count)]
+        rng = np.random.default_rng(0)
         current = [[] for _ in range(count)]
-        finished = {}
-        for _ in range(decisions):
-            actions = np.array([script[i][len(current[i])] for i in range(count)])
+        finished, inputs = {}, []
+        for step in range(decisions):
+            if recorded is not None:
+                actions = recorded[step]
+            elif drive:
+                actions = np.array([pilot(observations[i], i, rng) for i in range(count)])
+            else:
+                actions = np.array([script[i][len(current[i])] for i in range(count)])
+            inputs.append(actions)
             observations, rewards, dones, _ = env.step(actions)
             for i in range(count):
                 # After the end of an episode the observation is already of the next one.
@@ -301,10 +361,14 @@ def replay(engine, exe, decisions, port, speedup):
                     finished[(i, episode[i])] = current[i]
                     episode[i] += 1
                     current[i] = []
-                    script[i] = episode_actions(i, episode[i])
+                    script[i] = episode_actions(i, episode[i], length)
+        # Episodes still running are compared too, as far as they got.
+        for i in range(count):
+            if current[i]:
+                finished[(i, episode[i])] = current[i]
     finally:
         env.close()
-    return finished
+    return finished, inputs
 
 
 def first_difference(a, b, tolerance):
@@ -316,55 +380,50 @@ def first_difference(a, b, tolerance):
     return None if len(a) == len(b) else min(len(a), len(b))
 
 
-def hanging_from_a_ledge(observation):
-    """A Mario holding a ledge stands still, square to the platform, 0.1 m inside its edge."""
-    x, y, z = observation[3:6] * POSITION_SCALE
-    still = np.abs(observation[6:9]).max() < 1e-4
-    square = np.abs(observation[9:11]).min() < 1e-3
-    if not (still and square):
-        return False
-    for (cx, cy, cz), (width, height, depth) in PLATFORMS:
-        inside_x, inside_z = width / 2 - abs(x - cx), depth / 2 - abs(z - cz)
-        if abs(y - (cy + height / 2)) < 0.01 and min(inside_x, inside_z) > 0                 and abs(min(inside_x, inside_z) - 0.1) < 0.005:
-            return True
-    return False
-
-
 def check(args):
-    traces = {engine: replay(engine, getattr(args, engine), args.decisions,
-                             DEFAULT_PORTS[engine] + 50, DEFAULT_SPEEDUPS[engine])
-              for engine in ENGINES}
+    task = find_task(args.task)
+    traces, inputs = {}, None
+    for engine in ENGINES:
+        traces[engine], inputs = replay(engine, getattr(args, engine), task, args.decisions,
+                                        DEFAULT_PORTS[engine] + 50, DEFAULT_SPEEDUPS[engine],
+                                        args.pilot, inputs)
     common = sorted(set(traces["godot"]) & set(traces["unity"]))
     differences = {}
     for key in common:
         step = first_difference(traces["godot"][key], traces["unity"][key], args.tolerance)
         if step is not None:
             differences[key] = step
-    def hangs(key, until=None):
-        return any(obs is not None and hanging_from_a_ledge(obs)
-                   for obs, _ in traces["godot"][key][:until])
-
-    clean = [key for key in common if not hangs(key)]
     steps = sum(len(traces["godot"][key]) for key in common)
+    best = max((obs[-1] for key in common for obs, _ in traces["godot"][key] if obs is not None), default=0.0)
+    print(f"Task: {task.stem}")
     print(f"Episodes played in both engines: {len(common)} ({steps} decisions)")
     print(f"Identical within {args.tolerance}:          {len(common) - len(differences)}")
     print(f"Different:                       {len(differences)}")
-    print(f"  of which after a ledge grab:   {sum(hangs(k, s) for k, s in differences.items())}")
-    print(f"Episodes with no ledge grab:     {len(clean)}, "
-          f"{sum(key in differences for key in clean)} of them different")
+    print(f"Farthest the inputs got:         {best:.0%} of the waypoints")
+    goals = sum(reward > SUCCESS_REWARD for key in common for _, reward in traces["godot"][key])
+    print(f"Episodes that reach the goal:    {goals}")
+    for key, step in list(differences.items())[:args.show]:
+        a, b = traces["godot"][key][step], traces["unity"][key][step]
+        print(f"  Mario {key[0]}, episode {key[1]}, decision {step}: rewards {a[1]:.4f} / {b[1]:.4f}")
+        if a[0] is not None and b[0] is not None:
+            worst = int(np.argmax(np.abs(a[0] - b[0])))
+            print(f"    observation {worst}: {a[0][worst]:.4f} / {b[0][worst]:.4f}")
+    if differences:
+        sys.exit(1)
 
 
-def success_curve(path, edges):
-    """Fraction of the training episodes that reached the goal, per slice of timesteps."""
+def success_curve(path, edges, measure):
+    """Mean of a column of the episode log, per slice of timesteps."""
     with open(path, encoding="utf-8") as file:
-        rows = [(int(r["timesteps"]), int(r["success"])) for r in csv.DictReader(file)]
+        rows = [(int(r["timesteps"]), float(r[measure])) for r in csv.DictReader(file)]
     steps, success = np.array(rows).T
     slices = np.digitize(steps, edges[1:-1])
     return np.array([success[slices == i].mean() if (slices == i).any() else np.nan
                      for i in range(len(edges) - 1)])
 
 
-def plot(summaries, directory, path, width=25_000):
+def plot(summaries, directory, path, title):
+    width = max(25_000, max(s["timesteps"] for s in summaries) // 40)
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -377,11 +436,12 @@ def plot(summaries, directory, path, width=25_000):
     edges = np.arange(0, total + width, width)
     middles = (edges[:-1] + edges[1:]) / 2
     ends = {}
+    measure = "success" if max(s["stochastic"]["success_rate"] for s in summaries) > 0 else "progress"
     for engine in ENGINES:
         runs = [s for s in summaries if s["engine"] == engine]
         if not runs:
             continue
-        curves = np.array([success_curve(directory / f"{engine}_seed{s['seed']}.csv", edges)
+        curves = np.array([success_curve(directory / f"{engine}_seed{s['seed']}.csv", edges, measure)
                            for s in runs]) * 100
         # The last slice holds only the few episodes past the budget.
         keep = middles < min(s["timesteps"] for s in runs) - width / 2
@@ -403,14 +463,14 @@ def plot(summaries, directory, path, width=25_000):
                       textcoords="offset points", color=ink, fontsize=10)
 
     seeds = len({s["seed"] for s in summaries})
-    axes.set_title("Training episodes that reach the goal", loc="left", color=ink, fontsize=12,
-                   pad=22)
+    heading = "episodes that reach the goal" if measure == "success" else "share of the course covered"
+    axes.set_title(f"{title}: {heading} in training", loc="left", color=ink, fontsize=12, pad=22)
     axes.text(0, 1.03, f"Mean of {seeds} seeds per engine; the band spans the lowest and highest",
               transform=axes.transAxes, color=muted, fontsize=9)
     axes.set_xlim(0, total * 1.09)
     axes.set_ylim(0, 102)
-    axes.set_xticks(np.linspace(0, round(total, -5), 6))
-    axes.xaxis.set_major_formatter(lambda v, _: "0" if v == 0 else "1M" if v == 1_000_000 else f"{v / 1000:,.0f}K")
+    axes.xaxis.set_major_formatter(lambda v, _: "0" if v == 0
+                                   else f"{v / 1e6:g}M" if v >= 1e6 else f"{v / 1000:.0f}K")
     axes.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
     axes.set_xlabel("Environment steps", color=muted, fontsize=9)
     axes.grid(axis="y", color=grid, linewidth=1)
@@ -431,24 +491,28 @@ def percent(rate):
 
 
 def report(args):
-    summaries = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(args.out.glob("*.json"))]
+    task = find_task(args.task)
+    directory = (args.out or RESULTS) / task.stem
+    summaries = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json"))]
     if not summaries:
-        sys.exit(f"No results in {args.out}")
-    print("| Engine | Seed | Success, deterministic | Success, sampled | Decisions per episode, "
-          "sampled | Training time |")
-    print("|---|---|---|---|---|---|")
+        sys.exit(f"No results in {directory}")
+    print("| Engine | Seed | Success, deterministic | Success, sampled | Course covered, sampled "
+          "| Decisions per episode, sampled | Steps | Training time |")
+    print("|---|---|---|---|---|---|---|---|")
     for s in sorted(summaries, key=lambda s: (s["engine"], s["seed"])):
         print(f"| {s['engine'].capitalize()} | {s['seed']} "
               f"| {percent(s['deterministic']['success_rate'])} | {percent(s['stochastic']['success_rate'])} "
-              f"| {s['stochastic']['mean_length']:.0f} | {s['train_seconds'] / 60:.0f} min |")
+              f"| {percent(s['stochastic']['progress'])} | {s['stochastic']['mean_length']:.0f} "
+              f"| {s['timesteps'] / 1e6:.1f}M | {s['train_seconds'] / 60:.0f} min |")
     print()
     for engine in ENGINES:
         runs = [s for s in summaries if s["engine"] == engine]
         if runs:
             print(f"{engine}: mean success {np.mean([s['deterministic']['success_rate'] for s in runs]):.1%} "
                   f"deterministic, {np.mean([s['stochastic']['success_rate'] for s in runs]):.1%} sampled")
-    plot(summaries, args.out, args.plot)
-    print(f"Plot: {args.plot}")
+    path = args.plot or HERE / f"learning_curves_{task.stem}.png"
+    plot(summaries, directory, path, task.stem.capitalize())
+    print(f"Plot: {path}")
 
 
 def export(args):
@@ -466,31 +530,40 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
 
     sub = commands.add_parser("check", help="Send both engines the same inputs and compare")
+    sub.add_argument("--task", default="parkour")
+    sub.add_argument("--show", type=int, default=5, help="Differences to print")
+    sub.add_argument("--pilot", action="store_true",
+                     help="Head for the waypoints instead of sending random inputs")
     sub.add_argument("--godot", required=True, help="Exported Godot binary")
     sub.add_argument("--unity", required=True, help="CompareTask player")
-    sub.add_argument("--decisions", type=int, default=3000, help="Per Mario")
+    sub.add_argument("--decisions", type=int, default=1500, help="Per Mario")
     sub.add_argument("--tolerance", type=float, default=0.001)
     sub.set_defaults(run=check)
 
     sub = commands.add_parser("train", help="Train and evaluate one engine")
+    sub.add_argument("--task", default="parkour")
     sub.add_argument("--engine", required=True, choices=ENGINES)
     sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
     sub.add_argument("--seed", type=int, default=0)
+    sub.add_argument("--resume", type=pathlib.Path, help="Continue training this model")
     sub.add_argument("--timesteps", type=int, default=1_000_000)
     sub.add_argument("--speedup", type=int, default=None)
     sub.add_argument("--port", type=int, default=None)
-    sub.add_argument("--out", type=pathlib.Path, default=RESULTS)
+    sub.add_argument("--out", type=pathlib.Path)
     sub.set_defaults(run=train)
 
     sub = commands.add_parser("eval", help="Evaluate a model, also in the other engine")
     sub.add_argument("checkpoint", type=pathlib.Path)
+    sub.add_argument("--task", default="parkour")
     sub.add_argument("--engine", required=True, choices=ENGINES)
     sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
+    sub.add_argument("--port", type=int, default=None)
     sub.set_defaults(run=play)
 
     sub = commands.add_parser("report", help="Table and learning curves of the finished runs")
-    sub.add_argument("--out", type=pathlib.Path, default=RESULTS)
-    sub.add_argument("--plot", type=pathlib.Path, default=HERE / "learning_curves.png")
+    sub.add_argument("--task", default="parkour")
+    sub.add_argument("--out", type=pathlib.Path)
+    sub.add_argument("--plot", type=pathlib.Path)
     sub.set_defaults(run=report)
 
     sub = commands.add_parser("export", help="ONNX of a trained model, to watch it in Godot")

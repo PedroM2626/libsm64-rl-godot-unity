@@ -1,41 +1,44 @@
-using LibSM64;
+using Unity.MLAgents;
 using Unity.MLAgents.Actuators;
 using Unity.MLAgents.Sensors;
 using UnityEngine;
 
 namespace ParkourRL
 {
-    /// <summary>One Mario on one copy of the comparison course.</summary>
-    public class CompareAgent : MarioAgent
+    /// <summary>
+    /// One Mario trying to follow the waypoints of a task.
+    /// compare_agent.gd is the same code for Godot: keep the two in step.
+    /// </summary>
+    public class CompareAgent : Agent
     {
-        // Position of this copy of the course, set by CompareEnvironment before activation.
-        public Vector3 offset;
+        // Set by CompareEnvironment before activation.
+        public CompareTask task;
+        public CompareMario mario;
 
-        private SM64Mario mario;
+        private Vector2 stick;
+        private bool buttonA, buttonB, buttonZ;
         private int decisions;
+        private int waypoint;
         private Vector3 lastPosition;
         private float lastDistance;
         private Vector3 velocity;
 
-        private Vector3 LocalPosition => CompareTask.FromUnity(transform.position) - offset;
-
         public override void OnEpisodeBegin()
         {
-            ResetInputs(); // the camera looks along +z, which is also +z in libsm64
-            if (mario == null)
-                mario = GetComponent<SM64Mario>();
-            mario.Teleport(CompareTask.ToUnity(offset + CompareTask.Spawn));
-
+            stick = Vector2.zero;
+            buttonA = buttonB = buttonZ = false;
+            mario.Spawn();
             decisions = 0;
-            lastPosition = CompareTask.Spawn;
-            lastDistance = Vector3.Distance(CompareTask.Spawn, CompareTask.Goal);
+            waypoint = 0;
+            lastPosition = task.Spawn;
+            lastDistance = Vector3.Distance(task.Spawn, task.Waypoints[0]);
             velocity = Vector3.zero;
         }
 
         public override void CollectObservations(VectorSensor sensor)
         {
-            float faceAngle = mario != null ? mario.FaceAngle : 0f;
-            foreach (float value in CompareTask.Observation(LocalPosition, velocity, faceAngle))
+            foreach (float value in task.Observation(mario.Location, mario.Frame, velocity, mario.FaceAngle,
+                         mario.OnGround, waypoint))
                 sensor.AddObservation(value);
         }
 
@@ -43,33 +46,47 @@ namespace ParkourRL
         public override void OnActionReceived(ActionBuffers actions)
         {
             var move = actions.ContinuousActions;
-            // libsm64-unity negates the vertical axis of the joystick.
-            joystickInput = new Vector2(Mathf.Clamp(move[0], -1f, 1f), -Mathf.Clamp(move[1], -1f, 1f));
-            jumpPressed = move[2] > 0f;
-            kickPressed = move[3] > 0f;
-            stompPressed = move[4] > 0f;
+            stick = new Vector2(Mathf.Clamp(move[0], -1f, 1f), Mathf.Clamp(move[1], -1f, 1f));
+            buttonA = move[2] > 0f;
+            buttonB = move[3] > 0f;
+            buttonZ = move[4] > 0f;
         }
+
+        public void Tick() => mario.Tick(stick, buttonA, buttonB, buttonZ);
 
         /// <summary>Rewards the decision that just ran and ends the episode when it is over.</summary>
         public void FinishDecision()
         {
             decisions++;
-            Vector3 position = LocalPosition;
-            velocity = (position - lastPosition) / CompareTask.DecisionSeconds;
+            Vector3 position = mario.Location;
+            velocity = position - lastPosition;
             lastPosition = position;
 
-            float distance = Vector3.Distance(position, CompareTask.Goal);
-            bool reached = distance < CompareTask.GoalRadius;
-            bool fell = position.y < CompareTask.FallHeight;
-            float reward = lastDistance - distance + CompareTask.StepPenalty;
+            float distance = Vector3.Distance(position, task.Waypoints[waypoint]);
+            bool finished = false;
+            float reward = task.ProgressReward * (lastDistance - distance) + task.StepReward;
+            if (distance < task.WaypointRadius)
+            {
+                if (waypoint == task.Waypoints.Length - 1)
+                {
+                    finished = true;
+                    reward += task.GoalReward;
+                }
+                else
+                {
+                    reward += task.WaypointReward;
+                    waypoint++;
+                    distance = Vector3.Distance(position, task.Waypoints[waypoint]);
+                }
+            }
             lastDistance = distance;
-            if (reached)
-                reward += CompareTask.GoalReward;
-            else if (fell)
-                reward += CompareTask.FallReward;
+
+            bool lost = !finished && task.IsLost(position);
+            if (lost)
+                reward += task.FallReward;
             SetReward(reward);
 
-            if (reached || fell || decisions >= CompareTask.MaxDecisions)
+            if (finished || lost || decisions >= task.MaxDecisions)
                 EndEpisode();
         }
     }
