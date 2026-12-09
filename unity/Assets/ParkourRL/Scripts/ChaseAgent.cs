@@ -164,7 +164,6 @@ namespace ParkourRL
 
             if (role == ChaseRole.Pursuer)
             {
-                AddReward(-0.001f);
                 AddReward(delta * 0.02f);
                 if (dist < 3f)
                     AddReward(0.005f);

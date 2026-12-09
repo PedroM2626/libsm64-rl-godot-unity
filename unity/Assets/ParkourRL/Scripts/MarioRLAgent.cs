@@ -207,9 +207,6 @@ namespace ParkourRL
             float currentDistance = GetDistanceToGoal();
             float distanceDelta = previousDistanceToGoal - currentDistance;
 
-            // Clear time pressure to prevent staying idle on a platform.
-            AddReward(-0.01f);
-
             // ===== CHECKPOINT REWARD: Proximity to next platform =====
             // This prevents Mario from jumping into the void trying to go directly to the goal
             UpdateCheckpointReward();
@@ -239,20 +236,17 @@ namespace ParkourRL
                 return;
             }
 
-            // Fall: strong penalty, but without completely preventing exploration.
+            // No penalty for falling or running out of time: losing the rest of the
+            // episode is cost enough.
             if (currentPos.y < startPosition.y - 3.0f)
             {
-                AddReward(-5.0f);
                 ReportEpisodeResult(false);
                 EndEpisode();
                 return;
             }
 
-            // Timeout proportional to progress (old style): punishes stalling, rewards real attempt.
             if (episodeTime >= MAX_EPISODE_TIME)
             {
-                float progressRatio = 1.0f - (currentDistance / Mathf.Max(initialDistanceToGoal, 0.1f));
-                AddReward(-5.0f + progressRatio * 3.0f);
                 ReportEpisodeResult(false);
                 EndEpisode();
                 return;
@@ -406,13 +400,6 @@ namespace ParkourRL
             {
                 AddReward(3.0f); // Bonus larger than goal's (which is 2.0f)
                 bestDistanceToNextPlatform = currentDistToNext;
-            }
-            
-            // Penalty for moving too far from checkpoint (prevent "exploration" in the void)
-            if (currentDistToNext > bestDistanceToNextPlatform + 5.0f && bestDistanceToNextPlatform < initialDistanceToNextPlatform - 2.0f)
-            {
-                // Mario was already progressing but went back/moved too far away
-                AddReward(-0.5f);
             }
             
             previousDistanceToNextPlatform = currentDistToNext;

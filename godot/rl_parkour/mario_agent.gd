@@ -12,6 +12,9 @@ const RAY_HEIGHT := 1.0
 const TARGET_DISTANCE := 2.0
 ## Mario has fallen off the course below this height.
 const FALL_HEIGHT := -10.0
+## Reward for each meter closer to what Mario is after. Moving away costs the same,
+## so going back and forth earns nothing.
+const PROGRESS_REWARD := 0.5
 
 @export var mario: RLMario
 @export var target_node: Node3D
@@ -19,6 +22,8 @@ const FALL_HEIGHT := -10.0
 var raycast_sensor: Node3D
 var start_pos: Vector3
 
+## Distance at the last decision, or -1 before the first one of an episode.
+var _previous_distance := -1.0
 var current_steps := 0
 var current_episode := 1
 var last_reward := 0.0
@@ -125,7 +130,14 @@ func get_reward() -> float:
 func _shaping_reward() -> float:
 	if not mario or not target_node:
 		return 0.0
-	return -mario.global_position.distance_to(target_node.global_position) * 0.01
+	return _progress_to(target_node.global_position)
+
+## Reward for how much closer Mario got to [param point] since the last decision.
+func _progress_to(point: Vector3) -> float:
+	var distance := mario.global_position.distance_to(point)
+	var gained := 0.0 if _previous_distance < 0.0 else _previous_distance - distance
+	_previous_distance = distance
+	return gained * PROGRESS_REWARD
 
 func _physics_process(delta: float) -> void:
 	super._physics_process(delta) # counts n_steps, sets needs_reset after reset_after
@@ -146,7 +158,8 @@ func _episode_tick() -> void:
 	elif mario.global_position.distance_to(target_node.global_position) < TARGET_DISTANCE:
 		_end_episode(10.0)
 	elif mario.global_position.y < FALL_HEIGHT:
-		_end_episode(-10.0)
+		# No penalty: losing the rest of the episode is cost enough.
+		_end_episode(0.0)
 
 func _end_episode(final_reward: float) -> void:
 	reward += final_reward
@@ -156,11 +169,13 @@ func _end_episode(final_reward: float) -> void:
 ## Forgets what is pending from an episode that is being restarted from outside.
 func discard_episode() -> void:
 	done = false
+	_previous_distance = -1.0
 	zero_reward()
 
 ## Respawns Mario. Leaves `reward` and `done` alone: sync.gd still has to read them.
 func reset() -> void:
 	super.reset()
+	_previous_distance = -1.0
 	current_steps = 0
 	current_episode += 1
 	total_reward = 0.0

@@ -22,9 +22,10 @@ func get_obs() -> Dictionary:
 func _shaping_reward() -> float:
 	if not mario or not enemy:
 		return 0.0
-	# The chaser wants to be close, the runner wants to be far.
-	var dist := mario.global_position.distance_to(enemy.global_position)
-	return dist * (-0.01 if is_chaser else 0.01)
+	# The chaser is paid for closing in, the runner for staying far.
+	if is_chaser:
+		return _progress_to(enemy.global_position)
+	return mario.global_position.distance_to(enemy.global_position) * 0.01
 
 ## The episode is shared with the other Mario, so ChaseEnv ends it for both.
 func _episode_tick() -> void:

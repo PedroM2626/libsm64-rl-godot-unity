@@ -9,12 +9,16 @@ class_name BrawlAgent
 @export var damage_taken_penalty := 1.0
 @export var death_penalty := 5.0
 @export var survival_reward := 0.0
+## Reward per meter of getting closer to the nearest enemy. A new policy almost never
+## lands a hit by chance, so it needs to be led to the others.
+@export var approach_reward := 0.1
 @export var attack_range := 2.0
 @export var attack_cooldown := 0.5
 
 var brawl_env: Node
 var is_dead := false
 var attack_timer := 0.0
+var _approached: BrawlAgent
 
 func _ready() -> void:
 	super._ready()
@@ -73,7 +77,16 @@ func get_obs_space() -> Dictionary:
 	}
 
 func _shaping_reward() -> float:
-	return 0.0 if is_dead else survival_reward
+	if is_dead or not mario or not brawl_env:
+		return 0.0
+	var enemy: BrawlAgent = brawl_env.find_nearest_enemy(self)
+	if enemy != _approached:
+		# The distance to another enemy cannot be compared with the last one.
+		_approached = enemy
+		_previous_distance = -1.0
+	if not enemy:
+		return survival_reward
+	return survival_reward + _progress_to(enemy.mario.global_position) * approach_reward / PROGRESS_REWARD
 
 ## The match is shared by every agent, so BrawlEnv ends it.
 func _episode_tick() -> void:
@@ -83,6 +96,7 @@ func reset() -> void:
 	super.reset()
 	is_dead = false
 	attack_timer = 0.0
+	_approached = null
 
 func _append_agent_slots(obs: Array, agents: Array, max_count: int) -> void:
 	agents.sort_custom(Callable(self, "_sort_by_distance"))

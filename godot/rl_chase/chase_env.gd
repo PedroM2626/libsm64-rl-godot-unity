@@ -51,10 +51,13 @@ func _physics_process(_delta: float) -> void:
 		chaser_agent.reward += 10.0
 		runner_agent.reward -= 10.0
 		ended = true
+	elif runner_mario.global_position.y < MarioAgent.FALL_HEIGHT:
+		# Falling loses the chase too. Otherwise jumping off the arena would be the
+		# runner's way out of being caught.
+		runner_agent.reward -= 10.0
 
 	for agent in [chaser_agent, runner_agent]:
 		if agent.mario.global_position.y < MarioAgent.FALL_HEIGHT:
-			agent.reward -= 10.0
 			ended = true
 
 	if ended:

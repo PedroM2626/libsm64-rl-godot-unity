@@ -220,9 +220,7 @@ namespace ParkourRL
             Vector3 currentPos = transform.position;
             float currentDistance = GetDistanceToGoal();
 
-            // -- Small step penalty to encourage efficiency --
             float moveDelta = Vector3.Distance(currentPos, previousPosition);
-            AddReward(-0.002f);
 
             // -- Progress reward (shaped) --
             // Symmetric, so walking back and forth cannot accumulate reward.
@@ -278,10 +276,10 @@ namespace ParkourRL
                 return;
             }
 
-            // Death by fall
+            // Death by fall. No penalty, here or on timeout: losing the rest of the
+            // episode is cost enough.
             if (transform.position.y < -5f)
             {
-                AddReward(-15f);
                 EndEpisode();
                 return;
             }
@@ -289,7 +287,6 @@ namespace ParkourRL
             // Timeout
             if (episodeTime > MAX_EPISODE_TIME)
             {
-                AddReward(-5f);
                 EndEpisode();
             }
         }
@@ -338,12 +335,6 @@ namespace ParkourRL
             }
             
             return 1f - (agentsAhead / (float)rivals.Count);
-        }
-
-        public void OnRivalFinished(MarioDreamerAgent rival)
-        {
-            // Encouragement to finish faster
-            AddReward(-1f);
         }
 
         public float EpisodeTime => episodeTime;

@@ -261,11 +261,6 @@ namespace ParkourRL
             Vector3 currentPos = transform.position;
             float currentDistance = GetDistanceToGoal();
 
-            // -- Inactivity penalty --
-            float moveDelta = Vector3.Distance(currentPos, previousPosition);
-            float stepPenalty = (moveDelta < 0.05f) ? -0.015f : -0.003f;
-            AddReward(stepPenalty);
-
             // -- Progress reward --
             // Symmetric, so walking back and forth cannot accumulate reward.
             AddReward((previousDistanceToGoal - currentDistance) * 3.0f);
@@ -312,11 +307,10 @@ namespace ParkourRL
                 return;
             }
 
-            // Death by fall (checked every physics frame)
+            // Death by fall (checked every physics frame). No penalty, here or on timeout:
+            // losing the rest of the episode is cost enough.
             if (transform.position.y < startPosition.y - 3.0f)
             {
-                float progressRatio = 1.0f - (GetDistanceToGoal() / Mathf.Max(initialDistanceToGoal, 0.1f));
-                AddReward(-2.0f + progressRatio * 1.0f);
                 EndEpisode();
                 return;
             }
@@ -324,8 +318,6 @@ namespace ParkourRL
             // Timeout (checked every physics frame)
             if (episodeTime >= MAX_EPISODE_TIME)
             {
-                float progressRatio = 1.0f - (GetDistanceToGoal() / Mathf.Max(initialDistanceToGoal, 0.1f));
-                AddReward(-8.0f + progressRatio * 3.0f);
                 EndEpisode();
             }
         }

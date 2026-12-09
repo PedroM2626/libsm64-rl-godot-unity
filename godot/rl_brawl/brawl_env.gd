@@ -195,7 +195,7 @@ func _handle_attacks() -> void:
 		if not (agent.mario.rl_button_b or agent.mario.rl_button_z):
 			continue
 
-		var target = _find_nearest_enemy(agent)
+		var target = find_nearest_enemy(agent)
 		if not target or not target.mario:
 			continue
 
@@ -204,7 +204,7 @@ func _handle_attacks() -> void:
 			_apply_damage(agent, target)
 			agent.register_attack()
 
-func _find_nearest_enemy(agent: BrawlAgent) -> BrawlAgent:
+func find_nearest_enemy(agent: BrawlAgent) -> BrawlAgent:
 	var best: BrawlAgent = null
 	var best_dist := INF
 	for other in agents:

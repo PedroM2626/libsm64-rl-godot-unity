@@ -38,11 +38,6 @@ namespace ParkourRL
         private List<TeamBattleAgent> teammates = new List<TeamBattleAgent>();
         private List<TeamBattleAgent> rivals = new List<TeamBattleAgent>();
 
-        // Rewards. A battle lasts up to about 3600 physics steps (30 per second), so the time
-        // penalties add up to about 1.1: less than being eliminated (2), otherwise dying early
-        // would pay off.
-        private const float STEP_PENALTY = -0.0001f;
-        private const float IDLE_STEP_PENALTY = -0.0003f;
         private const float APPROACH_REWARD_PER_METER = 0.05f;
 
         // Tracking
@@ -258,10 +253,6 @@ namespace ParkourRL
             episodeTime += Time.fixedDeltaTime;
             Vector3 currentPos = transform.position;
 
-            // -- Time penalty, larger when standing still --
-            float moveDelta = Vector3.Distance(currentPos, previousPosition);
-            AddReward(moveDelta < 0.05f ? IDLE_STEP_PENALTY : STEP_PENALTY);
-
             // -- Reward for closing in on the nearest enemy --
             // Only the change in distance counts, so moving away costs what approaching earned and
             // staying close earns nothing. Skipped when an enemy is eliminated, because the
@@ -272,12 +263,6 @@ namespace ParkourRL
             previousLivingRivals = livingRivals;
 
             // Hits are rewarded by TeamBattleEnvironment.DealDamage.
-
-            // -- Penalty for leaving the arena --
-            if (battleEnvironment != null && battleEnvironment.IsOutOfBounds(currentPos))
-            {
-                AddReward(-0.1f);
-            }
 
             previousPosition = currentPos;
         }
@@ -327,11 +312,20 @@ namespace ParkourRL
         }
 
         /// <summary>
-        /// Pushes Mario away from an attacker
+        /// Pushes Mario away from an attacker, unless there is no floor to land on
         /// </summary>
         public void ApplyKnockback(Vector3 knockbackVector)
         {
-            GetComponent<SM64Mario>().Teleport(transform.position + knockbackVector);
+            Vector3 target = transform.position + knockbackVector;
+            foreach (var hit in Physics.RaycastAll(target + Vector3.up, Vector3.down, 20f))
+            {
+                // libsm64 cannot create a Mario with no floor below him.
+                if (hit.collider.GetComponent<SM64StaticTerrain>() != null)
+                {
+                    GetComponent<SM64Mario>().Teleport(target);
+                    return;
+                }
+            }
         }
 
         void Start()

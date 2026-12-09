@@ -361,8 +361,10 @@ namespace ParkourRL
             defender.TakeDamage(damage);
             attacker.AddReward(0.5f); // small reward for landing a hit
 
-            Vector3 knockbackDir = (defender.transform.position - attacker.transform.position).normalized;
-            defender.ApplyKnockback(knockbackDir * knockbackForce);
+            // Horizontal only: a stomp from above must not push the defender into the floor.
+            Vector3 away = defender.transform.position - attacker.transform.position;
+            away.y = 0f;
+            defender.ApplyKnockback(away.normalized * knockbackForce);
 
             if (defender.currentHealth <= 0)
             {
@@ -452,15 +454,6 @@ namespace ParkourRL
 
             battleStartTime = Time.time;
             battleActive = true;
-        }
-
-        /// <summary>
-        /// Checks if a Mario is outside the arena
-        /// </summary>
-        public bool IsOutOfBounds(Vector3 position)
-        {
-            if (arenaCenter == null) return false;
-            return Vector3.Distance(position, arenaCenter.position) > arenaRadius;
         }
 
         void OnDrawGizmosSelected()

@@ -465,22 +465,13 @@ namespace ParkourRL
             agentObj.SetActive(true);
         }
 
-        /// <summary>Counts a goal and, in competitive mode, penalizes the agents still racing.</summary>
+        /// <summary>Counts a goal for the scoreboard.</summary>
         public void RegisterFinish(MarioDreamerAgent agent)
         {
             var goals = scoreOwner.goalsByAgent;
             goals.TryGetValue(agent.teamId, out int count);
             goals[agent.teamId] = count + 1;
             scoreOwner.UpdateScoreboardUI();
-
-            if (!competitiveMode)
-                return;
-
-            foreach (var other in agents)
-            {
-                if (other != agent)
-                    other.OnRivalFinished(agent);
-            }
         }
 
         public void RespawnAgent(MarioDreamerAgent agent)
