@@ -1,0 +1,93 @@
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "comparison"))
+import compare
+import suite
+
+
+class TinyBackend:
+    num_envs = 8
+
+    def reset(self):
+        return np.zeros((8, compare.OBSERVATION_SIZE), dtype=np.float32)
+
+    def step(self, actions):
+        assert actions.shape == (8, 5)
+        return self.reset(), np.full(8, 10.0), np.ones(8, dtype=bool)
+
+    def close(self):
+        pass
+
+
+def test_checkpoint_resume(monkeypatch, tmp_path):
+    monkeypatch.setattr(compare, "make_env", lambda *args: compare.TaskVecEnv(TinyBackend()))
+    monkeypatch.setattr(compare, "PPO_SETTINGS", dict(n_steps=4, batch_size=32, n_epochs=1))
+    monkeypatch.setattr(compare, "provenance", lambda *args: {})
+    cmd = ["train", "--engine", "unity", "--env", "fake", "--out", str(tmp_path),
+           "--timesteps", "64", "--checkpoint-interval", "32", "--episodes-per-env", "1"]
+    compare.main(cmd)
+    folder = tmp_path / "parkour"
+    log = folder / "unity_seed0.csv"
+    old = log.read_text()
+    with pytest.raises(SystemExit):
+        compare.main(cmd)
+    compare.main(cmd + ["--resume", str(folder / "checkpoints/unity_seed0.zip")])
+    data = json.loads((folder / "unity_seed0.json").read_text())
+    assert data["initial_steps"] == 32 and data["timesteps"] == 96
+    assert data["deterministic"]["progress_histogram"][-1] == 8
+    assert len(log.read_text().splitlines()) == 97
+    assert any(p.read_text() == old for p in folder.glob("*.bak"))
+    compare.main(cmd + ["--resume", str(folder / "unity_seed0.zip"), "--total"])
+    assert len(log.read_text().splitlines()) == 97
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_invalid_process_count(value):
+    with pytest.raises(SystemExit) as exc:
+        compare.main(["train", "--env", "x", "--engine", "godot", "--processes", value])
+    assert exc.value.code == 2
+
+
+def test_worker_errors():
+    import multiprocessing
+    a, b = multiprocessing.Pipe()
+    with a, b:
+        with pytest.raises(TimeoutError):
+            compare.receive(a, timeout=0)
+        b.send((False, "unavailable"))
+        with pytest.raises(RuntimeError, match="unavailable"):
+            compare.receive(a)
+        b.close()
+        with pytest.raises(RuntimeError):
+            compare.receive(a)
+
+
+@pytest.mark.parametrize("other", [{}, {(0, 0): []}, {(0, 0): [(None, float("nan"))]}])
+def test_parity_rejects_mismatch(monkeypatch, other):
+    def replay(engine, *args):
+        return ({(0, 0): [(None, 1)]} if engine == "godot" else other), []
+    monkeypatch.setattr(compare, "replay", replay)
+    with pytest.raises(SystemExit) as exc:
+        compare.main(["check", "--godot", "g", "--unity", "u"])
+    assert exc.value.code == 1
+
+
+def test_stages_and_report(tmp_path):
+    task = compare.find_task("parkour")
+    steps = suite.phases(task, "curriculum", 2, tmp_path, 10000)
+    assert [len(compare.load_task(p)["waypoints"]) for p, _ in steps] == [3, 6, 10]
+    randomized = suite.phases(task, "randomized", 2, tmp_path, 10000)
+    assert randomized[-1] == (task, 10000)
+    assert compare.load_task(randomized[0][0])["waypoint_radius"] != 200
+    assert suite.interval([1]) == "—"
+    assert suite.interval([0.5] * 5) == "50.0%–50.0%"
+    for seed in range(2):
+        (tmp_path / f"unity_seed{seed}_to_godot.json").write_text(json.dumps({
+            "engine": "godot", "stochastic": {"success_rate": seed}, "deterministic": {"success_rate": 1}}))
+    suite.report(tmp_path, tmp_path / "report.md")
+    assert "| unity | godot | 2 | 100.0% | 50.0%" in (tmp_path / "report.md").read_text(encoding="utf-8")

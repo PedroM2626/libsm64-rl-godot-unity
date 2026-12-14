@@ -9,15 +9,9 @@ import os
 import argparse
 import numpy as np
 import torch
-import mlflow
 import time as time_module
 from datetime import datetime
-from torch.utils.tensorboard import SummaryWriter
 
-from mlagents_envs.environment import UnityEnvironment
-from mlagents_envs.base_env import ActionTuple
-from mlagents_envs.exception import UnityCommunicatorStoppedException
-from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
 
 from benchmarks.unity_shared import BEHAVIORS, wait_for_behaviors
 
@@ -99,16 +93,18 @@ def convert_dqn_action(act):
     
     cont = np.array([[joy_x_map[x], joy_y_map[y]]], dtype=np.float32)
     disc = np.array([[j, 0, 0]], dtype=np.int32)
+    from mlagents_envs.base_env import ActionTuple
     return ActionTuple(continuous=cont, discrete=disc)
 
 
 def convert_box_action(act):
     """ Converts Box output from SAC and PPO to Unity ActionTuple """
-    cont = np.array([[act[0], act[1]]], dtype=np.float32)
+    cont = np.clip(np.array([[act[0], act[1]]], dtype=np.float32), -1, 1)
     j = 1 if act[2] > 0 else 0
     k = 1 if act[3] > 0 else 0
     s = 1 if act[4] > 0 else 0
     disc = np.array([[j, k, s]], dtype=np.int32)
+    from mlagents_envs.base_env import ActionTuple
     return ActionTuple(continuous=cont, discrete=disc)
 
 
@@ -128,6 +124,12 @@ def main():
     parser.add_argument("--no-graphics", action="store_true", help="Run the Unity player without rendering")
     parser.add_argument("--max-steps", type=int, default=0, help="Stop after this many environment steps (0 = until Ctrl+C)")
     args = parser.parse_args()
+
+    import mlflow
+    from torch.utils.tensorboard import SummaryWriter
+    from mlagents_envs.environment import UnityEnvironment
+    from mlagents_envs.exception import UnityCommunicatorStoppedException
+    from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
 
     # MLOps: Initialize Tracking
     mlflow.set_tracking_uri("sqlite:///mlflow.db")

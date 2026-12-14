@@ -19,19 +19,13 @@ import os
 from collections import deque
 from datetime import datetime
 
-import mlflow
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
 from torch.distributions import Bernoulli, Normal
-from torch.utils.tensorboard import SummaryWriter
 
-from mlagents_envs.base_env import ActionTuple
-from mlagents_envs.environment import UnityEnvironment
-from mlagents_envs.exception import UnityCommunicatorStoppedException
-from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
 
 OBS_DIM = 47      # MarioDreamerAgent vector observations
 ACTION_DIM = 5    # joystick x, joystick y, jump, kick, stomp
@@ -251,7 +245,7 @@ class DreamerAgent:
         torch.save({name: getattr(self, name).state_dict() for name in self._STATEFUL}, path)
 
     def load(self, path):
-        checkpoint = torch.load(path, map_location=self.device)
+        checkpoint = torch.load(path, map_location=self.device, weights_only=True)
         for name in self._STATEFUL:
             getattr(self, name).load_state_dict(checkpoint[name])
 
@@ -334,6 +328,7 @@ def export_onnx(agent, path):
 def to_action_tuple(actions):
     """[N, 5] policy actions -> ML-Agents ActionTuple (2 continuous, 3 binary branches)."""
     actions = np.asarray(actions, dtype=np.float32)
+    from mlagents_envs.base_env import ActionTuple
     return ActionTuple(continuous=actions[:, :2],
                        discrete=(actions[:, 2:] > 0.5).astype(np.int32))
 
@@ -402,12 +397,13 @@ class Trainer:
         prev_action = self.states.pop(key)[2].cpu().numpy()[0]
         self.buffer.add(key, obs, prev_action, reward, False, True)
         total = self.rewards.pop(key) + reward
-        length = self.lengths.pop(key) + 1
+        length = self.lengths.pop(key)
         self.episode += 1
         self.finished.append((total, length))
         behavior = key[0].split("?")[0]
         print(f"[{behavior} #{key[1]}] Ep {self.episode} | Reward: {total:.2f} | "
               f"Steps: {length} | Total steps: {self.step}")
+        import mlflow
         mlflow.log_metric(f"{behavior}_reward", total, step=self.episode)
         mlflow.log_metric(f"{behavior}_length", length, step=self.episode)
         self.tb.add_scalar(f"Rewards/{behavior}", total, self.episode)
@@ -451,6 +447,12 @@ def main():
     parser.add_argument("--no-graphics", action="store_true", help="Run the Unity player without rendering")
     parser.add_argument("--timeout", type=int, default=300, help="Unity connection timeout in seconds")
     args = parser.parse_args()
+
+    import mlflow
+    from torch.utils.tensorboard import SummaryWriter
+    from mlagents_envs.environment import UnityEnvironment
+    from mlagents_envs.exception import UnityCommunicatorStoppedException
+    from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
 
     model_path = os.path.join("models", args.run_id, "dreamer_model.pt")
     if os.path.exists(model_path) and not (args.resume or args.force):

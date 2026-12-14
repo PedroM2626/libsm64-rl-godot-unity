@@ -127,6 +127,7 @@ def test_gravity_of_every_shape(tools, tmp_path):
     run([*csharp, str(task), str(cases), str(tmp_path / "unity.json")])
     for engine in ("godot", "unity"):
         found = json.loads((tmp_path / f"{engine}.json").read_text())["cases"]
+        assert len(found) == len(GRAVITY)
         for (point, up, strength), case in zip(GRAVITY, found):
             assert case["up"] == pytest.approx(up, abs=1e-5), (engine, point)
             assert case["strength"] == pytest.approx(strength, abs=1e-5), (engine, point)
@@ -147,6 +148,7 @@ def test_both_engines_compute_the_same(tools, tmp_path, path):
     assert len(a["planets"]) == len(b["planets"])
     for one, other in zip(a["planets"], b["planets"]):
         assert one == other
+    assert len(a["cases"]) == len(b["cases"]) == len(json.loads(cases.read_text()))
     for number_, (one, other) in enumerate(zip(a["cases"], b["cases"])):
         assert one["lost"] == other["lost"], number_
         assert one["strength"] == pytest.approx(other["strength"], abs=1e-6), number_

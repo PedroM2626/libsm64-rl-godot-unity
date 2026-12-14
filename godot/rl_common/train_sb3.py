@@ -185,7 +185,7 @@ def main(argv: Optional[List[str]] = None, default_scene: Optional[str] = None):
     abs_path_checkpoint = os.path.abspath(path_checkpoint)
 
     # Prevent overwriting existing checkpoints when starting a new experiment if checkpoint saving is enabled
-    if args.save_checkpoint_frequency is not None and os.path.isdir(path_checkpoint):
+    if args.save_checkpoint_frequency is not None and not args.resume_model_path and os.path.isdir(path_checkpoint):
         raise RuntimeError(
             abs_path_checkpoint + " folder already exists. "
             "Use a different --experiment_dir, or --experiment_name,"
@@ -250,13 +250,13 @@ def main(argv: Optional[List[str]] = None, default_scene: Optional[str] = None):
         if args.save_checkpoint_frequency:
             print("Checkpoint saving enabled. Checkpoints will be saved to: " + abs_path_checkpoint)
             checkpoint_callback = CheckpointCallback(
-                save_freq=(args.save_checkpoint_frequency // env.num_envs),
+                save_freq=max(1, args.save_checkpoint_frequency // env.num_envs),
                 save_path=path_checkpoint,
                 name_prefix=args.experiment_name,
             )
             learn_arguments["callback"] = checkpoint_callback
         try:
-            model.learn(**learn_arguments)
+            model.learn(reset_num_timesteps=args.resume_model_path is None, **learn_arguments)
         except (KeyboardInterrupt, ConnectionError, ConnectionResetError):
             print(
                 """Training interrupted by user or a ConnectionError. Will save if --save_model_path was

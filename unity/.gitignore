@@ -91,3 +91,4 @@ desktop.ini
 *.z64.meta
 
 backup64*
+/Assets/ParkourRL/Models/Eval.meta

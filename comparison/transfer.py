@@ -1,0 +1,49 @@
+"""Evaluate every saved seed on each requested engine."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("models", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--tasks", nargs="+", default=["parkour", "galaxy", "shapes", "bob"])
+    parser.add_argument("--godot")
+    parser.add_argument("--unity")
+    parser.add_argument("--episodes-per-env", type=int, default=25)
+    parser.add_argument("--algorithm", choices=["ppo", "sac", "recurrent"], default="ppo")
+    parser.add_argument("--cross-only", action="store_true")
+    args = parser.parse_args()
+    if not args.godot and not args.unity:
+        parser.error("Provide --godot or --unity")
+    for task in args.tasks:
+        models = sorted((args.models / task).glob("*_seed*.zip"))
+        if not models:
+            parser.error(f"No checkpoints for {task}")
+        for model in models:
+            match = re.fullmatch(r"(godot|unity)_seed(\d+)", model.stem)
+            if not match:
+                continue
+            source, seed = match.groups()
+            for target in ("godot", "unity"):
+                exe = getattr(args, target)
+                if not exe or (args.cross_only and target == source):
+                    continue
+                path = args.out / task / f"{model.stem}_to_{target}.json"
+                if path.exists():
+                    continue
+                print(task, model.stem, target, flush=True)
+                subprocess.run([sys.executable, str(Path(__file__).with_name("compare.py")), "eval",
+                                str(model), "--task", task, "--algorithm", args.algorithm,
+                                "--engine", target, "--env", exe, "--output", str(path),
+                                "--seed", seed, "--episodes-per-env", str(args.episodes_per_env)],
+                               check=True, timeout=1800)
+                from suite import report
+                report(args.out, args.out / "REPORT.md")
+
+
+if __name__ == "__main__":
+    main()

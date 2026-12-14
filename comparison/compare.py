@@ -14,8 +14,11 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
+from contextlib import suppress
 
 import numpy as np
+from metrics import Monitor, provenance
 from gymnasium import spaces
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
@@ -149,14 +152,35 @@ class UnityBackend:
 
 def _serve(connection, engine, exe, task, port, seed, speedup):
     """Body of a worker process of ParallelBackend: one engine instance, driven by pipe."""
-    backend = BACKENDS[engine](exe, task, port, seed, speedup)
-    connection.send(backend.num_envs)
-    while True:
-        command, argument = connection.recv()
-        if command == "close":
+    backend = None
+    try:
+        backend = BACKENDS[engine](exe, task, port, seed, speedup)
+        connection.send((True, backend.num_envs))
+        while True:
+            command, argument = connection.recv()
+            if command == "close":
+                return
+            result = backend.reset() if command == "reset" else backend.step(argument)
+            connection.send((True, result))
+    except Exception:
+        with suppress(OSError):
+            connection.send((False, traceback.format_exc()))
+    finally:
+        connection.close()
+        if backend is not None:
             backend.close()
-            return
-        connection.send(backend.reset() if command == "reset" else backend.step(argument))
+
+
+def receive(pipe, timeout=120):
+    try:
+        if not pipe.poll(timeout):
+            raise TimeoutError(f"Engine did not respond within {timeout}s")
+        ok, value = pipe.recv()
+    except (EOFError, ConnectionError) as exc:
+        raise RuntimeError("Engine worker exited unexpectedly") from exc
+    if not ok:
+        raise RuntimeError(value)
+    return value
 
 
 class ParallelBackend:
@@ -172,32 +196,51 @@ class ParallelBackend:
 
         context = multiprocessing.get_context("spawn")
         self.pipes, self.workers = [], []
-        for task, port, seed in zip(tasks, ports, seeds):
-            ours, theirs = context.Pipe()
-            worker = context.Process(target=_serve, args=(theirs, engine, exe, task, port, seed, speedup),
-                                     daemon=True)
-            worker.start()
-            self.pipes.append(ours)
-            self.workers.append(worker)
-        self.sizes = [pipe.recv() for pipe in self.pipes]
-        self.num_envs = sum(self.sizes)
+        try:
+            for task, port, seed in zip(tasks, ports, seeds, strict=True):
+                ours, theirs = context.Pipe()
+                worker = context.Process(target=_serve, args=(theirs, engine, exe, task, port, seed, speedup),
+                                         daemon=True)
+                try:
+                    worker.start()
+                finally:
+                    theirs.close()
+                self.pipes.append(ours)
+                self.workers.append(worker)
+            self.sizes = [receive(pipe) for pipe in self.pipes]
+            self.num_envs = sum(self.sizes)
+        except BaseException:
+            self.close()
+            raise
 
     def reset(self):
         for pipe in self.pipes:
             pipe.send(("reset", None))
-        return np.concatenate([pipe.recv() for pipe in self.pipes])
+        return np.concatenate([receive(pipe) for pipe in self.pipes])
 
     def step(self, actions):
         for pipe, part in zip(self.pipes, np.split(actions, np.cumsum(self.sizes)[:-1])):
             pipe.send(("step", part))
-        results = [pipe.recv() for pipe in self.pipes]
+        results = [receive(pipe) for pipe in self.pipes]
         return tuple(np.concatenate(column) for column in zip(*results))
 
     def close(self):
         for pipe in self.pipes:
-            pipe.send(("close", None))
+            with suppress(OSError):
+                pipe.send(("close", None))
+            pipe.close()
+        self.pipes.clear()
+        deadline = time.monotonic() + 10
         for worker in self.workers:
-            worker.join(30)
+            worker.join(max(0, deadline - time.monotonic()))
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(3)
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+            worker.close()
+        self.workers.clear()
 
 
 BACKENDS = {"godot": GodotBackend, "unity": UnityBackend}
@@ -265,19 +308,58 @@ class Episodes:
         return finished
 
 
-class EpisodeLog(BaseCallback):
-    """One CSV row per finished episode."""
+def save_model(model, path):
+    tmp = path.with_suffix(".tmp.zip")
+    model.save(tmp, include=["replay_buffer"] if hasattr(model, "replay_buffer") else None)
+    tmp.replace(path)
 
-    def __init__(self, path, waypoints):
+
+def prepare_log(path, step):
+    """Keep the original log if recovery rolls back uncheckpointed episodes."""
+    if not path.exists():
+        return
+    tmp = path.with_suffix(".recovering")
+    truncated = False
+    with path.open(encoding="utf-8", newline="") as src, tmp.open("w", encoding="utf-8", newline="") as dst:
+        rows = csv.reader(src)
+        writer = csv.writer(dst)
+        header = next(rows, None)
+        if header:
+            writer.writerow(header)
+        for row in rows:
+            if len(row) == 5 and row[0].isdigit() and int(row[0]) <= step:
+                writer.writerow(row)
+            else:
+                truncated = True
+    if truncated:
+        shutil.copy2(path, path.with_suffix(f".{time.time_ns()}.bak"))
+        tmp.replace(path)
+    else:
+        tmp.unlink()
+
+
+class EpisodeLog(BaseCallback):
+    def __init__(self, path, waypoints, checkpoint, interval):
         super().__init__()
         self.path = path
         self.waypoints = waypoints
+        self.checkpoint = checkpoint
+        self.interval = interval
+        self.file = None
 
     def _on_training_start(self):
-        self.file = open(self.path, "w", newline="", encoding="utf-8")
+        self.last = self.model.num_timesteps
+        self.file = self.path.open("a", newline="", encoding="utf-8")
         self.writer = csv.writer(self.file)
-        self.writer.writerow(["timesteps", "return", "length", "success", "progress"])
+        if not self.file.tell():
+            self.writer.writerow(["timesteps", "return", "length", "success", "progress"])
         self.episodes = Episodes(self.training_env.num_envs, self.waypoints)
+
+    def _on_rollout_start(self):
+        if self.model.num_timesteps - self.last >= self.interval:
+            self.file.flush()
+            save_model(self.model, self.checkpoint)
+            self.last = self.model.num_timesteps
 
     def _on_step(self):
         finished = self.episodes.step(self.locals["new_obs"], self.locals["rewards"], self.locals["dones"])
@@ -296,9 +378,12 @@ def evaluate(model, env, waypoints, deterministic, episodes_per_env=25):
     counts = np.zeros(env.num_envs, dtype=int)
     episodes = Episodes(env.num_envs, waypoints)
     finished = []
+    state = None
+    starts = np.ones(env.num_envs, dtype=bool)
     while counts.min() < episodes_per_env:
-        actions, _ = model.predict(observations, deterministic=deterministic)
+        actions, state = model.predict(observations, state=state, episode_start=starts, deterministic=deterministic)
         observations, rewards, dones, _ = env.step(actions)
+        starts = dones
         for i, episode in episodes.step(observations, rewards, dones).items():
             if counts[i] < episodes_per_env:
                 finished.append(episode)
@@ -306,12 +391,15 @@ def evaluate(model, env, waypoints, deterministic, episodes_per_env=25):
     values = np.array(finished, dtype=float)
     return {"episodes": len(values), "success_rate": float(values[:, 2].mean()),
             "progress": float(values[:, 3].mean()),
+            "progress_histogram": np.bincount(np.rint(values[:, 3] * waypoints).astype(int), minlength=waypoints+1).tolist(),
             "mean_return": float(values[:, 0].mean()), "mean_length": float(values[:, 1].mean())}
 
 
 def make_env(engine, exe, task, port, seed, speedup, processes=1):
     """The Marios of the task in one engine instance, or shared by `processes` of them."""
     exe = pathlib.Path(exe).resolve()
+    if processes < 1:
+        raise ValueError("processes must be positive")
     if processes == 1:
         return TaskVecEnv(BACKENDS[engine](exe, task, port, seed, speedup))
     data = load_task(task)
@@ -336,43 +424,100 @@ def train(args):
     out = (args.out or RESULTS) / task.stem
     out.mkdir(parents=True, exist_ok=True)
     name = f"{args.engine}_seed{args.seed}"
+    log, final, result = [out / f"{name}.{ext}" for ext in ("csv", "zip", "json")]
+    checkpoint = out / "checkpoints" / f"{name}.zip"
+    checkpoint.parent.mkdir(exist_ok=True)
+    if not args.resume and any(p.exists() for p in (log, final, result, checkpoint)):
+        sys.exit(f"Run {name} already exists. Use --resume or a fresh --out.")
+    if args.resume and args.resume.resolve() not in (final.resolve(), checkpoint.resolve()) and any(
+            path.exists() for path in (final, checkpoint, log, result)):
+        sys.exit("Use a fresh --out to initialize from another run")
+    if args.resume and not args.resume.is_file():
+        sys.exit(f"Missing model: {args.resume}")
+    metadata = provenance(task, args.env)
+    speedup = args.speedup or DEFAULT_SPEEDUPS[args.engine]
     env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + args.seed,
-                   args.seed, args.speedup or DEFAULT_SPEEDUPS[args.engine], args.processes)
+                   args.seed, speedup, args.processes)
+    callback = EpisodeLog(log, waypoints, checkpoint, args.checkpoint_interval)
     try:
+        cls = algorithm(args.algorithm)
         if args.resume:
-            model = PPO.load(args.resume, env=env, device="cpu")
+            model = cls.load(args.resume, env=env, device="cpu")
+            if model.policy.observation_space != env.observation_space:
+                raise ValueError("Incompatible observation space")
         else:
-            model = PPO("MlpPolicy", env, seed=args.seed, device="cpu", verbose=0, **PPO_SETTINGS)
-        start = time.time()
-        model.learn(args.timesteps, callback=EpisodeLog(out / f"{name}.csv", waypoints))
-        seconds = time.time() - start
-        model.save(out / f"{name}.zip")
+            policy = "MlpLstmPolicy" if args.algorithm == "recurrent" else "MlpPolicy"
+            settings = PPO_SETTINGS if args.algorithm != "sac" else dict(buffer_size=100_000,
+                        learning_starts=1024, policy_kwargs=dict(net_arch=[64, 64]))
+            model = cls(policy, env, seed=args.seed, device="cpu", verbose=0, **settings)
+        initial = model.num_timesteps
+        if args.resume:
+            prepare_log(log, initial)
+            if final.exists() and args.resume.resolve() != final.resolve():
+                final.replace(out / f"{name}.{time.time_ns()}.zip.bak")
+        if result.exists():
+            result.replace(out / f"{name}.{time.time_ns()}.bak")
+        steps = max(0, args.timesteps - initial) if args.total else args.timesteps
+        with Monitor() as monitor:
+            start = time.monotonic()
+            if steps:
+                model.learn(steps, callback=callback, reset_num_timesteps=False)
+            seconds = time.monotonic() - start
+        save_model(model, final)
         summary = {
-            "task": task.stem, "engine": args.engine, "seed": args.seed,
-            "timesteps": int(model.num_timesteps), "train_seconds": round(seconds, 1),
-            "deterministic": evaluate(model, env, waypoints, True),
-            "stochastic": evaluate(model, env, waypoints, False),
+            "task": task.stem, "engine": args.engine, "seed": args.seed, "algorithm": args.algorithm,
+            "timesteps": int(model.num_timesteps), "initial_steps": initial,
+            "train_seconds": round(seconds, 3), "processes": args.processes, "speedup": speedup,
+            "steps_per_second": round((model.num_timesteps - initial) / seconds, 2) if steps else None,
+            "resources": monitor.report(), "provenance": metadata,
+            "deterministic": evaluate(model, env, waypoints, True, args.episodes_per_env),
+            "stochastic": evaluate(model, env, waypoints, False, args.episodes_per_env),
         }
     finally:
+        if callback.file:
+            callback.file.close()
         env.close()
-    (out / f"{name}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    atomic_json(result, summary)
     print(json.dumps(summary, indent=2))
 
 
+def algorithm(name):
+    if name == "sac":
+        from stable_baselines3 import SAC
+        return SAC
+    if name == "recurrent":
+        from sb3_contrib import RecurrentPPO
+        return RecurrentPPO
+    return PPO
+
+
 def play(args):
-    """Evaluates a trained model in either engine, whichever it was trained in."""
+    import torch
+    from stable_baselines3.common.utils import set_random_seed
+    torch.set_num_threads(1)
     task = find_task(args.task)
     waypoints = len(load_task(task)["waypoints"])
     env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + 80, 0,
                    DEFAULT_SPEEDUPS[args.engine])
     try:
-        model = PPO.load(args.checkpoint, device="cpu")
-        summary = {"checkpoint": args.checkpoint.name, "engine": args.engine, "task": task.stem,
-                   "deterministic": evaluate(model, env, waypoints, True),
-                   "stochastic": evaluate(model, env, waypoints, False)}
+        model = algorithm(args.algorithm).load(args.checkpoint, device="cpu")
+        set_random_seed(args.seed)
+        summary = {"provenance": provenance(task, args.env), "checkpoint": args.checkpoint.name, "engine": args.engine, "task": task.stem,
+                   "algorithm": args.algorithm, "evaluation_seed": args.seed,
+                   "deterministic": evaluate(model, env, waypoints, True, args.episodes_per_env),
+                   "stochastic": evaluate(model, env, waypoints, False, args.episodes_per_env)}
     finally:
         env.close()
+    if args.output:
+        atomic_json(args.output, summary)
     print(json.dumps(summary, indent=2))
+
+
+def atomic_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def episode_actions(mario, episode, length):
@@ -443,9 +588,10 @@ def replay(engine, exe, task, decisions, port, speedup, drive=False, recorded=No
 
 def first_difference(a, b, tolerance):
     for step, ((obs_a, reward_a), (obs_b, reward_b)) in enumerate(zip(a, b)):
-        if abs(reward_a - reward_b) > tolerance or (obs_a is None) != (obs_b is None):
+        delta = abs(reward_a - reward_b)
+        if not np.isfinite(delta) or delta > tolerance or (obs_a is None) != (obs_b is None):
             return step
-        if obs_a is not None and np.abs(obs_a - obs_b).max() > tolerance:
+        if obs_a is not None and not np.all(np.abs(obs_a - obs_b) <= tolerance):
             return step
     return None if len(a) == len(b) else min(len(a), len(b))
 
@@ -458,6 +604,11 @@ def check(args):
                                         DEFAULT_PORTS[engine] + 50, DEFAULT_SPEEDUPS[engine],
                                         args.pilot, inputs)
     common = sorted(set(traces["godot"]) & set(traces["unity"]))
+    missing = set(traces["godot"]) ^ set(traces["unity"])
+    for key in sorted(missing)[:args.show]:
+        absent = "unity" if key in traces["godot"] else "godot"
+        print(f"Missing in {absent}: Mario {key[0]}, episode {key[1]}")
+    print(f"Unmatched episodes: {len(missing)}")
     differences = {}
     for key in common:
         step = first_difference(traces["godot"][key], traces["unity"][key], args.tolerance)
@@ -473,12 +624,15 @@ def check(args):
     goals = sum(reward > SUCCESS_REWARD for key in common for _, reward in traces["godot"][key])
     print(f"Episodes that reach the goal:    {goals}")
     for key, step in list(differences.items())[:args.show]:
+        if any(step >= len(trace[key]) for trace in traces.values()):
+            print(f"  Episode {key} differs in length at decision {step}")
+            continue
         a, b = traces["godot"][key][step], traces["unity"][key][step]
         print(f"  Mario {key[0]}, episode {key[1]}, decision {step}: rewards {a[1]:.4f} / {b[1]:.4f}")
         if a[0] is not None and b[0] is not None:
             worst = int(np.argmax(np.abs(a[0] - b[0])))
             print(f"    observation {worst}: {a[0][worst]:.4f} / {b[0][worst]:.4f}")
-    if differences:
+    if differences or missing or not common:
         sys.exit(1)
 
 
@@ -486,6 +640,8 @@ def success_curve(path, edges, measure):
     """Mean of a column of the episode log, per slice of timesteps."""
     with open(path, encoding="utf-8") as file:
         rows = [(int(r["timesteps"]), float(r[measure])) for r in csv.DictReader(file)]
+    if not rows:
+        return np.full(len(edges) - 1, np.nan)
     steps, success = np.array(rows).T
     slices = np.digitize(steps, edges[1:-1])
     return np.array([success[slices == i].mean() if (slices == i).any() else np.nan
@@ -493,7 +649,8 @@ def success_curve(path, edges, measure):
 
 
 def plot(summaries, directory, path, title):
-    width = max(25_000, max(s["timesteps"] for s in summaries) // 40)
+    shortest = min(s["timesteps"] for s in summaries)
+    width = max(1, min(25_000, shortest // 4), max(s["timesteps"] for s in summaries) // 40)
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -515,12 +672,16 @@ def plot(summaries, directory, path, title):
                            for s in runs]) * 100
         # The last slice holds only the few episodes past the budget.
         keep = middles < min(s["timesteps"] for s in runs) - width / 2
+        if not keep.any():
+            continue
         mean = curves[:, keep].mean(axis=0)
         axes.fill_between(middles[keep], curves[:, keep].min(axis=0), curves[:, keep].max(axis=0),
                           color=colors[engine], alpha=0.12, linewidth=0)
         axes.plot(middles[keep], mean, color=colors[engine], linewidth=2,
                   solid_capstyle="round", solid_joinstyle="round", label=engine.capitalize())
-        ends[engine] = (middles[keep][-1], mean[-1])
+        valid = np.isfinite(mean)
+        if valid.any():
+            ends[engine] = (middles[keep][valid][-1], mean[valid][-1])
 
     # Names at the line ends, pushed apart when the lines meet.
     offsets = {engine: 0 for engine in ends}
@@ -532,10 +693,10 @@ def plot(summaries, directory, path, title):
         axes.annotate(engine.capitalize(), (x, y), xytext=(9, offsets[engine]), va="center",
                       textcoords="offset points", color=ink, fontsize=10)
 
-    seeds = len({s["seed"] for s in summaries})
+    seeds = ", ".join(f"{e}: {sum(s['engine'] == e for s in summaries)}" for e in ENGINES)
     heading = "episodes that reach the goal" if measure == "success" else "share of the course covered"
     axes.set_title(f"{title}: {heading} in training", loc="left", color=ink, fontsize=12, pad=22)
-    axes.text(0, 1.03, f"Mean of {seeds} seeds per engine; the band spans the lowest and highest",
+    axes.text(0, 1.03, f"Seeds ({seeds}). Shading spans the lowest and highest values.",
               transform=axes.transAxes, color=muted, fontsize=9)
     axes.set_xlim(0, total * 1.09)
     axes.set_ylim(0, 102)
@@ -594,6 +755,13 @@ def export(args):
     print(f"Exported {args.out}")
 
 
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return number
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -606,7 +774,7 @@ def main(argv=None):
                      help="Head for the waypoints instead of sending random inputs")
     sub.add_argument("--godot", required=True, help="Exported Godot binary")
     sub.add_argument("--unity", required=True, help="CompareTask player")
-    sub.add_argument("--decisions", type=int, default=1500, help="Per Mario")
+    sub.add_argument("--decisions", type=positive, default=1500, help="Per Mario")
     sub.add_argument("--tolerance", type=float, default=0.001)
     sub.set_defaults(run=check)
 
@@ -616,12 +784,16 @@ def main(argv=None):
     sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
     sub.add_argument("--seed", type=int, default=0)
     sub.add_argument("--resume", type=pathlib.Path, help="Continue training this model")
-    sub.add_argument("--timesteps", type=int, default=1_000_000)
-    sub.add_argument("--speedup", type=int, default=None)
-    sub.add_argument("--processes", type=int, default=1,
+    sub.add_argument("--timesteps", type=positive, default=1_000_000)
+    sub.add_argument("--speedup", type=positive, default=None)
+    sub.add_argument("--processes", type=positive, default=1,
                      help="Instances of the engine to share the Marios of the task (faster on many cores)")
-    sub.add_argument("--port", type=int, default=None)
+    sub.add_argument("--port", type=positive, default=None)
     sub.add_argument("--out", type=pathlib.Path)
+    sub.add_argument("--algorithm", choices=("ppo", "sac", "recurrent"), default="ppo")
+    sub.add_argument("--total", action="store_true", help="Treat timesteps as a cumulative target")
+    sub.add_argument("--checkpoint-interval", type=positive, default=100_000)
+    sub.add_argument("--episodes-per-env", type=positive, default=25)
     sub.set_defaults(run=train)
 
     sub = commands.add_parser("eval", help="Evaluate a model, also in the other engine")
@@ -629,7 +801,11 @@ def main(argv=None):
     sub.add_argument("--task", default="parkour")
     sub.add_argument("--engine", required=True, choices=ENGINES)
     sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
-    sub.add_argument("--port", type=int, default=None)
+    sub.add_argument("--port", type=positive, default=None)
+    sub.add_argument("--algorithm", choices=("ppo", "sac", "recurrent"), default="ppo")
+    sub.add_argument("--episodes-per-env", type=positive, default=25)
+    sub.add_argument("--seed", type=int, default=0)
+    sub.add_argument("--output", type=pathlib.Path)
     sub.set_defaults(run=play)
 
     sub = commands.add_parser("report", help="Table and learning curves of the finished runs")
@@ -644,6 +820,10 @@ def main(argv=None):
     sub.set_defaults(run=export)
 
     args = parser.parse_args(argv)
+    if getattr(args, "seed", 0) < 0:
+        parser.error("--seed must be nonnegative")
+    if getattr(args, "port", None) and args.port + getattr(args, "processes", 1) - 1 > 65535:
+        parser.error("Port range exceeds 65535")
     args.run(args)
 
 
