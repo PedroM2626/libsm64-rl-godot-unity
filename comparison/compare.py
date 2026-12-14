@@ -230,9 +230,9 @@ class ParallelBackend:
                 pipe.send(("close", None))
             pipe.close()
         self.pipes.clear()
-        deadline = time.monotonic() + 10
+        deadline = time.perf_counter() + 10
         for worker in self.workers:
-            worker.join(max(0, deadline - time.monotonic()))
+            worker.join(max(0, deadline - time.perf_counter()))
             if worker.is_alive():
                 worker.terminate()
                 worker.join(3)
@@ -339,12 +339,13 @@ def prepare_log(path, step):
 
 
 class EpisodeLog(BaseCallback):
-    def __init__(self, path, waypoints, checkpoint, interval):
+    def __init__(self, path, waypoints, checkpoint, interval, pause_file=None):
         super().__init__()
         self.path = path
         self.waypoints = waypoints
         self.checkpoint = checkpoint
         self.interval = interval
+        self.pause_file = pause_file
         self.file = None
 
     def _on_training_start(self):
@@ -356,10 +357,14 @@ class EpisodeLog(BaseCallback):
         self.episodes = Episodes(self.training_env.num_envs, self.waypoints)
 
     def _on_rollout_start(self):
-        if self.model.num_timesteps - self.last >= self.interval:
+        due = self.model.num_timesteps - self.last >= self.interval
+        pause = self.pause_file and self.pause_file.exists()
+        if due or pause:
             self.file.flush()
             save_model(self.model, self.checkpoint)
             self.last = self.model.num_timesteps
+            if pause:
+                raise SystemExit(75)
 
     def _on_step(self):
         finished = self.episodes.step(self.locals["new_obs"], self.locals["rewards"], self.locals["dones"])
@@ -438,7 +443,7 @@ def train(args):
     speedup = args.speedup or DEFAULT_SPEEDUPS[args.engine]
     env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + args.seed,
                    args.seed, speedup, args.processes)
-    callback = EpisodeLog(log, waypoints, checkpoint, args.checkpoint_interval)
+    callback = EpisodeLog(log, waypoints, checkpoint, args.checkpoint_interval, args.pause_file)
     try:
         cls = algorithm(args.algorithm)
         if args.resume:
@@ -459,16 +464,16 @@ def train(args):
             result.replace(out / f"{name}.{time.time_ns()}.bak")
         steps = max(0, args.timesteps - initial) if args.total else args.timesteps
         with Monitor() as monitor:
-            start = time.monotonic()
+            start = time.perf_counter()
             if steps:
                 model.learn(steps, callback=callback, reset_num_timesteps=False)
-            seconds = time.monotonic() - start
+            seconds = time.perf_counter() - start
         save_model(model, final)
         summary = {
             "task": task.stem, "engine": args.engine, "seed": args.seed, "algorithm": args.algorithm,
             "timesteps": int(model.num_timesteps), "initial_steps": initial,
             "train_seconds": round(seconds, 3), "processes": args.processes, "speedup": speedup,
-            "steps_per_second": round((model.num_timesteps - initial) / seconds, 2) if steps else None,
+            "steps_per_second": round((model.num_timesteps - initial) / seconds, 2) if steps and seconds else None,
             "resources": monitor.report(), "provenance": metadata,
             "deterministic": evaluate(model, env, waypoints, True, args.episodes_per_env),
             "stochastic": evaluate(model, env, waypoints, False, args.episodes_per_env),
@@ -794,6 +799,7 @@ def main(argv=None):
     sub.add_argument("--total", action="store_true", help="Treat timesteps as a cumulative target")
     sub.add_argument("--checkpoint-interval", type=positive, default=100_000)
     sub.add_argument("--episodes-per-env", type=positive, default=25)
+    sub.add_argument("--pause-file", type=pathlib.Path)
     sub.set_defaults(run=train)
 
     sub = commands.add_parser("eval", help="Evaluate a model, also in the other engine")

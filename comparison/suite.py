@@ -95,6 +95,8 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
            "--episodes-per-env", str(args.episodes_per_env)]
     if args.speedup:
         cmd.extend(["--speedup", str(args.speedup)])
+    if args.pause_file:
+        cmd.extend(["--pause-file", str(args.pause_file)])
     for attempt in range(args.retries + 1):
         resume = final if final.exists() else checkpoint if checkpoint.exists() else previous
         if not final.exists() and not checkpoint.exists() and log.exists():
@@ -103,7 +105,7 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
         status = subprocess.run(cmd + (["--resume", str(resume)] if resume else []))
         if status.returncode == 0:
             return final
-        if attempt == args.retries:
+        if status.returncode == 75 or attempt == args.retries:
             raise SystemExit(status.returncode)
         time.sleep(5)
 
@@ -125,6 +127,7 @@ def main():
     parser.add_argument("--speedup", type=positive)
     parser.add_argument("--checkpoint-interval", type=positive, default=100000)
     parser.add_argument("--episodes-per-env", type=positive, default=25)
+    parser.add_argument("--pause-file", type=Path)
     parser.add_argument("--retries", type=int, default=1)
     args = parser.parse_args()
     dest = args.out / "REPORT.md"

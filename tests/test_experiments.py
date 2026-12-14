@@ -91,3 +91,29 @@ def test_stages_and_report(tmp_path):
             "engine": "godot", "stochastic": {"success_rate": seed}, "deterministic": {"success_rate": 1}}))
     suite.report(tmp_path, tmp_path / "report.md")
     assert "| unity | godot | 2 | 100.0% | 50.0%" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_campaign_grid():
+    import campaign
+    grid = list(campaign.jobs())
+    assert len(grid) == len(set(grid)) == 18
+    for task in ("bob", "shapes"):
+        assert {job[1] for job in grid if job[0] == task} == set(range(5))
+
+
+def test_pause_and_recover(monkeypatch, tmp_path):
+    monkeypatch.setattr(compare, "make_env", lambda *args: compare.TaskVecEnv(TinyBackend()))
+    monkeypatch.setattr(compare, "PPO_SETTINGS", dict(n_steps=4, batch_size=32, n_epochs=1))
+    monkeypatch.setattr(compare, "provenance", lambda *args: {})
+    pause = tmp_path / "PAUSE"
+    pause.touch()
+    cmd = ["train", "--env", "fake", "--engine", "godot", "--out", str(tmp_path),
+           "--timesteps", "32", "--episodes-per-env", "1", "--pause-file", str(pause)]
+    with pytest.raises(SystemExit) as exc:
+        compare.main(cmd)
+    assert exc.value.code == 75
+    checkpoint = tmp_path / "parkour/checkpoints/godot_seed0.zip"
+    assert checkpoint.exists()
+    pause.unlink()
+    compare.main(cmd + ["--resume", str(checkpoint)])
+    assert json.loads((tmp_path / "parkour/godot_seed0.json").read_text())["timesteps"] == 32
