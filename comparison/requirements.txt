@@ -1,3 +1,5 @@
-# Install after unity/requirements.txt. Install godot-rl separately with --no-deps.
+# Use -c unity/requirements.txt in the Unity Python 3.10 environment.
+godot-rl==0.8.2
+huggingface-hub==0.24.7
 sb3-contrib==2.3.0
 psutil>=5.9

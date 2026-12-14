@@ -72,6 +72,14 @@ the Unity competitive parkour (1M steps) and Dreamer (400k steps) never reached 
 ending the episode already costs everything still to be earned; the exceptions are the
 competitive modes, where being hit or caught must cost more than dying.
 
+## Transfer between engines
+
+The first 22 transfer evaluations cover Parkour, Galaxy and Shapes. All ten Parkour
+policies and both Shapes policies retained their deterministic success rate after
+switching engines. In Galaxy, nine of ten did. The [policy trace](comparison/RESULTS.md#why-matching-physics-can-still-give-different-outcomes)
+shows how a small difference in observations grew into a different outcome even
+though replaying the exact same actions passed the physics check.
+
 ## Tests
 
 `pytest tests` runs the checks that need neither engine, and the ones that need Godot or

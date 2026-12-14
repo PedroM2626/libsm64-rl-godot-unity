@@ -18,18 +18,47 @@ estimate variation across training runs.
 | Parkour | Godot | Unity | 5 | 100% | 89.0% | 84.6–93.4% |
 | Parkour | Unity | Unity | 5 | 60% | 46.1% | 13.1–79.1% |
 | Parkour | Unity | Godot | 5 | 60% | 46.9% | 14.0–79.8% |
+| Galaxy | Godot | Godot | 5 | 82.5% | 99.9% | 99.7–100% |
+| Galaxy | Godot | Unity | 5 | 85% | 100% | 100–100% |
+| Galaxy | Unity | Unity | 5 | 85% | 100% | 100–100% |
+| Galaxy | Unity | Godot | 5 | 85% | 100% | 100–100% |
 | Shapes | Godot | Godot | 1 | 0% | 90.0% | — |
 | Shapes | Godot | Unity | 1 | 0% | 85.5% | — |
 | Shapes | Unity | Unity | 1 | 50% | 88.5% | — |
 | Shapes | Unity | Godot | 1 | 50% | 90.5% | — |
 
-For these 12 models, the deterministic success rates survived the engine switch.
+All 12 Parkour and Shapes models retained their deterministic success rates after
+the switch. Nine of the ten Galaxy models did too. The Godot seed 0 Galaxy policy
+scored 37.5% in the original evaluation and 50% in the transfer evaluation.
 Differences in sampled success also reflect evaluation randomness. The historical
 runs used PyTorch 2.2.0 CPU. The new checks used CPU inference with PyTorch 2.5.1,
 Python 3.10.11, NumPy 1.23.5 and SB3 2.3.2 on Windows. The first Shapes transfer
 reported a cloudpickle warning when restoring learning schedules. The policy loaded
 and completed evaluation. Later runs used the newer installed cloudpickle.
 These measurements do not isolate an engine effect on learning.
+
+## Why matching physics can still give different outcomes
+
+The Galaxy seed 0 policy trained in Godot reached the goal in three of eight Godot
+slots and four of eight Unity slots on the first deterministic episode. Both PyTorch
+2.2.0 and 2.5.1 reproduced this split. Slot 3 timed out in Godot and reached the goal
+after 145 decisions in Unity.
+
+With each engine feeding its own observations back to the same policy, the first
+observed difference in slot 3 was about 1.49e-8 in a terrain probe at decision 1.
+The action difference exceeded 0.001 at decision 87, followed by reward at 95,
+observation at 96 and termination at 144 (zero-based). Replaying the Godot actions
+in Unity over the same 400 decisions kept the maximum observation difference at
+5.07e-7 and the maximum reward difference at 2.45e-6 or less. All termination flags
+then agreed. This is consistent with small numerical differences accumulating through
+policy feedback. It does not identify a specific engine operation as the cause.
+
+Reproduce the comparison with a local copy of the original feed-forward PPO checkpoint.
+Use the paths from the [experiment guide](EXPERIMENTS.md).
+
+```powershell
+python comparison/trace_policy.py comparison/results/final/galaxy/godot_seed0.zip --task galaxy --slot 3 --godot $g --unity $u
+```
 
 ## Where the policies stop
 
@@ -95,5 +124,5 @@ last full results for those two separate scenes.
 
 The 36-run [campaign](EXPERIMENTS.md#full-campaign) has a separate output directory
 and writes reports as the runs finish. The table above includes only complete
-transfer groups for Parkour and Shapes. Galaxy and Bob retain their original
+transfer groups for Parkour, Shapes and Galaxy. Bob retains the original
 source-engine results in the CSV. No incomplete training run contributes a score.

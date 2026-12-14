@@ -200,13 +200,12 @@ width). Use it as `--task bob` in the commands below.
 
 ## Running it
 
-Use the Python 3.10 environment of the Unity project and add godot-rl without its
-dependencies (they would replace pinned versions):
+Use the [Unity Python 3.10 environment](../unity/README.md) and keep its version constraints when installing the comparison tools.
 
 ```powershell
 .\unity\venv_mlagents\Scripts\Activate.ps1
-python -m pip install -r comparison/requirements.txt
-python -m pip install godot-rl==0.8.2 --no-deps
+python -m pip install -c unity/requirements.txt -r comparison/requirements.txt
+python -m pip check
 ```
 
 Build both engines, with the ROM in `godot/` and `unity/` as usual. The Godot binary also

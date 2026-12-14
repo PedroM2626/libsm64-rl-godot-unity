@@ -6,8 +6,8 @@ Use the same player builds throughout a study. Save new studies in separate dire
 
 ```powershell
 .\unity\venv_mlagents\Scripts\Activate.ps1
-python -m pip install -r comparison/requirements.txt
-python -m pip install godot-rl==0.8.2 --no-deps
+python -m pip install -c unity/requirements.txt -r comparison/requirements.txt
+python -m pip check
 $g = "godot/export/win64/libsm64-godot-demo.exe"
 $u = "unity/Builds/CompareTask/CompareTask.exe"
 python comparison/compare.py check --task shapes --pilot --godot $g --unity $u

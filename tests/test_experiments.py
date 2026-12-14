@@ -143,3 +143,18 @@ def test_status_reads_checkpoints_and_counts_only_final_runs(tmp_path):
     transfer.mkdir(parents=True)
     (transfer / "godot_seed0_to_unity.json").write_text("{}")
     assert status.status(tmp_path) == (1, 1, [])
+
+
+def test_trace_detects_first_different_decision():
+    from trace_policy import differences
+    original = {"action": np.zeros((4, 2, 5)), "done": np.zeros((4, 2), dtype=bool)}
+    peer = {key: data.copy() for key, data in original.items()}
+    peer["action"][0, 0, 1] = 1
+    peer["action"][1, 1, 0] = 1e-8
+    peer["action"][2, 1, 3] = 0.25
+    peer["done"][3, 1] = True
+    assert list(differences(original, peer, 1, 0.001)) == [("action", 0.25, 2), ("done", 1, 3)]
+    assert all(first is None for _, _, first in differences(original, original, 0, 0))
+    peer["action"][0, 1, 0] = np.nan
+    with pytest.raises(ValueError):
+        list(differences(original, peer, 1, 0.001))
