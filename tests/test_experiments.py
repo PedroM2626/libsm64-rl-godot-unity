@@ -41,7 +41,7 @@ def test_checkpoint_resume(monkeypatch, tmp_path):
     assert data["initial_steps"] == 32 and data["timesteps"] == 96
     assert data["deterministic"]["progress_histogram"][-1] == 8
     assert len(log.read_text().splitlines()) == 97
-    assert any(p.read_text() == old for p in folder.glob("*.bak"))
+    assert any(p.read_text() == old for p in folder.glob("*.bak") if not p.name.endswith(".zip.bak"))
     compare.main(cmd + ["--resume", str(folder / "unity_seed0.zip"), "--total"])
     assert len(log.read_text().splitlines()) == 97
 

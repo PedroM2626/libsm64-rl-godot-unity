@@ -15,7 +15,8 @@ SCRIPTS = sorted(path for folder in ("comparison", "godot/rl_common", "godot/rl_
 # Their requirements are those of godot/requirements.txt. Unity defers ML-Agents imports until after parsing.
 RUNNABLE = ["comparison/compare.py", "comparison/import_level.py", "godot/rl_parkour/train.py",
             "godot/rl_chase/train.py", "godot/rl_brawl/train.py", "unity/train_dreamer.py",
-            "unity/train_competitive_sb3.py", "comparison/suite.py", "comparison/transfer.py"]
+            "unity/train_competitive_sb3.py", "comparison/suite.py", "comparison/transfer.py",
+            "comparison/campaign.py", "comparison/diagnose.py"]
 
 
 @pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: p.relative_to(ROOT).as_posix())
