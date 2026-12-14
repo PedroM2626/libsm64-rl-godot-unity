@@ -47,7 +47,8 @@ python comparison/suite.py --godot godot/export/win64/libsm64-godot-demo.exe --u
 
 Open `comparison/results/quick/REPORT.md` for the results. Repeat the command to
 resume unfinished work. The [full campaign](comparison/EXPERIMENTS.md#full-campaign)
-runs 36 training jobs and can take days.
+runs 36 training jobs and can take days. Check saved progress with
+`python comparison/status.py`.
 
 ## What has been trained
 

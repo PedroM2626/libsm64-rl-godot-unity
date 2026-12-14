@@ -55,7 +55,14 @@ The campaign uses speedup 100. It starts a fresh seed 0 for Shapes and Bob so th
 five seeds share the same settings. The historical Galaxy models are covered by
 [transfer evaluation](#transfer-evaluation). The single-seed Parkour studies are exploratory.
 
-The default output directory is `comparison/results/campaign`. To pause, create a file
+The default output directory is `comparison/results/campaign`. Run
+`python comparison/status.py` from the root to see completed evaluations and the
+latest saved step count without opening either player. It reads the on-disk state,
+so it can lag live training by one checkpoint interval. Before the first checkpoint
+it shows zero saved steps. It does not test whether a process is still running.
+Intermediate stages appear while unfinished and are excluded from the count of 36.
+
+To pause, create a file
 named `PAUSE` there. A trainer saves a checkpoint at the next rollout boundary and exits.
 An evaluation already in progress may finish first. Wait for the process to exit, remove
 only the marker, then repeat the campaign command to resume. No background service is

@@ -117,3 +117,29 @@ def test_pause_and_recover(monkeypatch, tmp_path):
     pause.unlink()
     compare.main(cmd + ["--resume", str(checkpoint)])
     assert json.loads((tmp_path / "parkour/godot_seed0.json").read_text())["timesteps"] == 32
+
+
+def test_status_reads_checkpoints_and_counts_only_final_runs(tmp_path):
+    import status
+    import zipfile
+
+    group = tmp_path / "train/ppo-curriculum-p2"
+    (group / "tasks").mkdir(parents=True)
+    (group / "tasks/stage.json").write_text("{}")
+    for task in ("stage", "parkour"):
+        folder = group / task
+        (folder / "configs").mkdir(parents=True)
+        (folder / "configs/godot_seed0.json").write_text('{"budget": 1000}')
+    (group / "stage/godot_seed0.json").write_text("{}")
+    (folder / "checkpoints").mkdir()
+    with zipfile.ZipFile(folder / "checkpoints/godot_seed0.zip", "w") as archive:
+        archive.writestr("data", '{"num_timesteps": 500}')
+    trained, evaluated, pending = status.status(tmp_path)
+    assert trained == evaluated == 0
+    assert len(pending) == 1 and "50.0%" in pending[0]
+    (folder / "godot_seed0.json").write_text("{}")
+    assert status.status(tmp_path)[:2] == (1, 0)
+    transfer = tmp_path / "transfer" / group.name / "parkour"
+    transfer.mkdir(parents=True)
+    (transfer / "godot_seed0_to_unity.json").write_text("{}")
+    assert status.status(tmp_path) == (1, 1, [])
