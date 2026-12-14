@@ -31,15 +31,35 @@ documentation, and the commands in each document are relative to its folder.
 [`comparison/`](comparison) is the exception: it trains the same task in both
 engines and compares them (see [`comparison/README.md`](comparison/README.md)).
 
+## Reproduce a comparison
+
+Start with the [build and parity check](comparison/README.md#running-it). The
+[experiment guide](comparison/EXPERIMENTS.md) covers checkpoints, recovery, hardware
+metrics, multi-seed grids, PPO, SAC, recurrent PPO, staged training and evaluation
+in the other engine. The [results and failure analysis](comparison/RESULTS.md)
+separate completed measurements from the longer experiments.
+
+With both players built and the comparison environment active, run this from the repository root.
+
+```powershell
+python comparison/suite.py --godot godot/export/win64/libsm64-godot-demo.exe --unity unity/Builds/CompareTask/CompareTask.exe --tasks parkour --seeds 0 --timesteps 40960 --episodes-per-env 1 --out comparison/results/quick
+```
+
+Open `comparison/results/quick/REPORT.md` for the results. Repeat the command to
+resume unfinished work. The [full campaign](comparison/EXPERIMENTS.md#full-campaign)
+runs 36 training jobs and can take days.
+
 ## What has been trained
 
 The [comparison](comparison/README.md) tasks are where the two engines are measured
-against each other, with the same PPO and 5 seeds each:
+against each other with the same PPO. The original runs used five seeds for Parkour
+and Galaxy and one seed each for Shapes and Bob.
 
 | Task | Godot | Unity |
 |---|---|---|
 | Parkour: ten platforms, 3M steps | learned by 5 of 5 seeds | learned by 3 of 5 seeds |
 | Planets with Mario Galaxy gravity, 1M steps | learned by 5 of 5 seeds | learned by 5 of 5 seeds |
+| Shapes, 3M steps, sampled actions | 90% success | 88.5% success |
 | Bob-omb Battlefield of Super Mario 64 (from your own ROM), 6M steps, 1 seed | reaches the top in 18.5% of the episodes | 20.5% |
 
 The scenarios of each project (parkour, chase, team battle) are only partly learned:
@@ -55,7 +75,11 @@ competitive modes, where being hit or caught must cost more than dying.
 
 `pytest tests` runs the checks that need neither engine, and the ones that need Godot or
 the .NET SDK when they are installed (see [`comparison/README.md`](comparison/README.md#tests)).
-They also run in CI.
+They also run in CI. For the full local suite use `python -m pytest tests -q -rs`
+with pytest, Matplotlib and the training dependencies installed. The Unity action
+adapter test needs `mlagents-envs`. The C# parity tests use the .NET SDK and the
+Godot executable selected by the `GODOT` environment variable. The live physics
+check requires both exported players and runs separately.
 
 ## Getting the code
 

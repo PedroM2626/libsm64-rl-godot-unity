@@ -318,6 +318,14 @@ tensorboard --logdir logs
 
 ---
 
+When continuing with `--resume_model_path`, the trainer keeps the SB3 step
+counter and may reuse the existing checkpoint folder. `--timesteps` specifies
+additional training. A new run still needs an unused checkpoint folder. Checkpoints
+are saved at least one vector step apart. For paired Godot and Unity runs, use
+the [comparison commands](../comparison/EXPERIMENTS.md) from the repository root.
+Those commands use a separate checkpoint directory, CSV log and cumulative
+`--total` option.
+
 ## 7. Multi-agent training with RLlib / MAPPO (brawl)
 
 Files: `rl_brawl/train_rllib_mappo.py`, `rl_brawl/rllib_config.yaml`,

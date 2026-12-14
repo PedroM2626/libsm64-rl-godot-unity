@@ -174,6 +174,11 @@ team battle and chase scenes always spawn at their own points.
 
 ### 2. Competitive parkour (PPO, SAC, DQN)
 
+The competitive Python adapter clips joystick values to the Unity range [-1, 1].
+The action tests exercise all 18 DQN combinations. For the separate 24-observation
+comparison task and cross-engine training, see the
+[experiment guide](../comparison/EXPERIMENTS.md).
+
 Three Marios on the same map, one per algorithm. `train_competitive_sb3.py`
 trains them with Stable-Baselines3 through the low-level ML-Agents API.
 
@@ -230,6 +235,10 @@ evaluation episodes were all the same. Whether that run is a shortcut or an unfi
 route was not looked into.
 
 ### 3. Dreamer parkour (world model)
+
+Episode length counts decisions issued. A terminal observation adds the last reward
+without an extra decision. The CPU tests exercise replay sampling, a world-model
+update, an imagined rollout, actor and critic updates and checkpoint restoration.
 
 `train_dreamer.py` is a **simplified Dreamer**, not DreamerV3: the latent state is
 a diagonal Gaussian and none of the V3 robustness techniques (symlog, two-hot
@@ -292,6 +301,23 @@ No penalty for each step, for falling or for the timeout (60 s).
 `policy/{actor_loss,critic_loss,returns_mean}`, `Rewards/*`, `EpisodeLength/*`.
 
 ### 4. Team battle
+
+For a short end-to-end self-play test, build `TeamBattle.unity` with the headless
+build method below and set `-buildOut Builds/TeamBattle/TeamBattle.exe`. Run from
+`unity/` with the ML-Agents environment active.
+
+```powershell
+mlagents-learn config/team_battle_smoke.yaml --env Builds/TeamBattle/TeamBattle.exe --run-id team_smoke --no-graphics --time-scale 60 --base-port 6500
+```
+
+This preset uses batches of 256, 1,024 transitions per buffer, opponent snapshots
+every 1,000 steps and team changes every 2,000 steps. The 6,000-step target tests
+the training path and ONNX export. Use the full configuration for training.
+If forcing CPU on a CUDA installation produces a mixed-device error, set
+`$env:CUDA_VISIBLE_DEVICES = "-1"` in a separate PowerShell session before running
+with `--torch-device cpu`. Close that session to restore normal GPU visibility.
+The [experiment notes](../comparison/RESULTS.md) describe the measured run.
+
 
 Two teams of 5 Marios, trained with MA-POCA (`TeamBattleEnvironment.cs`,
 `TeamBattleAgent.cs`). Both teams share the behavior `MarioTeamBattle`.

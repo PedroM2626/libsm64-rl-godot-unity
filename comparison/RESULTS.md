@@ -1,0 +1,99 @@
+# Benchmark results and failure analysis
+
+Snapshot from 14 December 2026. [Reproduction commands](EXPERIMENTS.md) and
+[per-seed measurements](measurements.csv) accompany these results. The source-engine
+scores come from the original saved runs. The transfer scores use the same saved
+policies in the opposite engine without further learning.
+
+## Does the policy transfer?
+
+Each cell averages the success rate across the indicated training seeds. Each model
+played 200 deterministic and 200 sampled episodes per evaluated engine. The 95%
+intervals are bootstrap percentiles over seeds for sampled success. One seed cannot
+estimate variation across training runs.
+
+| Task | Trained in | Evaluated in | Seeds | Deterministic | Sampled | 95% interval |
+|---|---|---|---:|---:|---:|---|
+| Parkour | Godot | Godot | 5 | 100% | 92.1% | 87.6–96.1% |
+| Parkour | Godot | Unity | 5 | 100% | 89.0% | 84.6–93.4% |
+| Parkour | Unity | Unity | 5 | 60% | 46.1% | 13.1–79.1% |
+| Parkour | Unity | Godot | 5 | 60% | 46.9% | 14.0–79.8% |
+| Shapes | Godot | Godot | 1 | 0% | 90.0% | — |
+| Shapes | Godot | Unity | 1 | 0% | 85.5% | — |
+| Shapes | Unity | Unity | 1 | 50% | 88.5% | — |
+| Shapes | Unity | Godot | 1 | 50% | 90.5% | — |
+
+For these 12 models, the deterministic success rates survived the engine switch.
+Differences in sampled success also reflect evaluation randomness. The historical
+runs used PyTorch 2.2.0 CPU. The new checks used CPU inference with PyTorch 2.5.1,
+Python 3.10.11, NumPy 1.23.5 and SB3 2.3.2 on Windows. The first Shapes transfer
+reported a cloudpickle warning when restoring learning schedules. The policy loaded
+and completed evaluation. Later runs used the newer installed cloudpickle.
+These measurements do not isolate an engine effect on learning.
+
+## Where the policies stop
+
+`diagnose.py` replayed the first deterministic episode in each of eight Godot slots.
+The last 100 decisions help distinguish standing still from movement without progress.
+The progress reading is the fraction of waypoints reached before the last action.
+
+- **Shapes.** All eight slots of the Godot seed 0 policy and four of the Unity seed 0
+  policy stopped after waypoint 6 of 17, on the transition down the box. The failed
+  episodes reached 700 decisions. Their final window showed no measurable motion
+  at three decimal places in metres per decision. The other four Unity slots reached
+  the goal. Both models were much more successful with sampled actions.
+- **Parkour.** Unity seeds 3 and 4 timed out at waypoint 7 of 10 in every slot.
+  In slot 0 they initiated 17 and 23 jumps respectively in the final window.
+  Their average motion was 0.706 and 0.574 m per decision, but neither came within
+  the 2 m waypoint radius. A detector based only on low speed would miss these failures.
+- **Bob.** All eight slots of each seed 0 model timed out. Six Godot-trained slots
+  reached 99.1% and two reached 78.3%. Six Unity-trained slots reached 67.9% and two
+  reached 78.3%. These are first-episode observations. The historical 200-episode
+  averages in the [original study](README.md#results) use a different evaluation.
+
+## Physics and speed
+
+The live pilot sent identical inputs to both players. Across 48,000 decisions there
+were zero unmatched episodes and zero differences above 0.001. This includes partial
+episodes at the time limit of the replay.
+
+| Task | Episodes compared | Goals |
+|---|---:|---:|
+| Parkour | 212 | 1 |
+| Galaxy | 114 | 102 |
+| Shapes | 32 | 13 |
+| Bob | 16 | 0 |
+
+The table below measures a single 40,960-step PPO training segment in Parkour for
+each configuration. It includes policy updates, excludes startup and evaluation,
+and uses seed 0, eight agents and speedup 100. A transfer job ran concurrently.
+Treat these figures as preliminary. They cannot establish a universal optimum.
+
+| Processes | Godot steps/s | Unity steps/s |
+|---:|---:|---:|
+| 1 | 2,179 | 1,466 |
+| 2 | 2,608 | 2,916 |
+| 4 | 2,485 | 2,765 |
+| 8 | 2,231 | 2,244 |
+
+## Other training paths
+
+Both engines completed short Parkour runs of PPO, SAC and recurrent PPO at 4,096
+steps, and staged PPO at 8,192 steps for both curriculum and randomized variants.
+Each staged run loaded its preceding checkpoint at steps 2,048 and 4,096.
+These small budgets test execution only. The full campaign runs separately.
+
+Unity Team Battle connected both team IDs, trained MA-POCA with self-play and
+exported an ONNX model at step 6,010 using the [short configuration](../unity/config/team_battle_smoke.yaml).
+This validates the training path. A comparison against fixed opponents is still
+needed to measure improvement. The competitive trainer now bounds joystick actions.
+A Dreamer CPU test verifies a model update and restored actor parameters. The
+historical zero-goal results in the [Unity README](../unity/README.md) remain the
+last full results for those two separate scenes.
+
+## Scope of this snapshot
+
+The 36-run [campaign](EXPERIMENTS.md#full-campaign) has a separate output directory
+and writes reports as the runs finish. The table above includes only complete
+transfer groups for Parkour and Shapes. Galaxy and Bob retain their original
+source-engine results in the CSV. No incomplete training run contributes a score.

@@ -1,7 +1,10 @@
 # Godot vs Unity on the same tasks
 
-Three tasks, each implemented twice, and one Python script that trains both engines with
-the same Stable-Baselines3 PPO. The two sides are
+Four tasks run on both engines. The original benchmark uses Stable-Baselines3 PPO.
+See the [experiment guide](EXPERIMENTS.md) for automated grids, recovery and alternative
+algorithms, and [results](RESULTS.md) for transfer tests and failure analysis.
+
+The two implementations are
 [`godot/rl_compare`](../godot/rl_compare) and
 [`unity/Assets/ParkourRL/Scripts/Compare`](../unity/Assets/ParkourRL/Scripts/Compare).
 
@@ -75,8 +78,8 @@ results match.
 
 `compare.py check` sends both engines the same inputs and compares, decision by decision,
 every observation and reward. It runs with random inputs, and with a pilot that heads for
-the waypoints and so gets farther than random inputs can (`--pilot`), for about 12,000
-decisions per Mario:
+the waypoints and so gets farther than random inputs can (`--pilot`), for 1,500
+decisions per agent (12,000 total):
 
 | Task | Inputs | Episodes played in both engines | Identical (tolerance 0.001) | Farthest it got |
 |---|---|---|---|---|
@@ -84,13 +87,14 @@ decisions per Mario:
 | `parkour` | pilot | 212 | 212 | 90% |
 | `galaxy` | random | 32 | 32 | 38% |
 | `galaxy` | pilot | 114 | 114 (102 reach the goal) | 88% |
+| `shapes` | pilot | 32 | 32 (13 reach the goal) | 94% |
 | `bob` | pilot | 16 | 16 | 54% |
 
-All of the episodes are identical.
+All compared episodes matched within tolerance. The pilot rerun also found no missing episodes.
 
 ## Results
 
-Same PPO settings in both engines (see `compare.py`), 5 seeds per engine (one for `bob`).
+Same PPO settings in both engines (see `compare.py`), 5 seeds per engine for Parkour and Galaxy and one for Shapes and Bob.
 Success is measured on 200 episodes played with the policy's mean action ("deterministic")
 and on 200 with actions sampled from the policy.
 
@@ -159,7 +163,7 @@ rough.
 One engine instance steps its Marios one after the other on a single core, so
 `train --processes N` starts N instances, each with a share of the task's Marios, and steps
 them at the same time. The Marios stay the same in number (8 by default, which must divide
-by N), so the PPO settings and the learning do not change. Steps per second of the
+by N), so the configured PPO batch and rollout sizes stay fixed. Steps per second of the
 environment alone (random actions, one i9 with 32 threads, noisy):
 
 | Marios | Instances | Godot | Unity (time scale 100) |
@@ -181,6 +185,7 @@ triangles, into Godot arrays on every tick, whether or not anyone draws it. The 
 `LibSM64.mario_tick_state` returns only the state and the comparison uses it when running
 without a window: about 15% more steps per second (1,690 to 1,940, median of five runs). The
 physics are the same: `compare.py check` still finds every episode identical in both engines.
+
 ## Bob-omb Battlefield
 
 ```powershell
@@ -200,13 +205,15 @@ dependencies (they would replace pinned versions):
 
 ```powershell
 .\unity\venv_mlagents\Scripts\Activate.ps1
-pip install godot-rl==0.8.2 --no-deps
+python -m pip install -r comparison/requirements.txt
+python -m pip install godot-rl==0.8.2 --no-deps
 ```
 
 Build both engines, with the ROM in `godot/` and `unity/` as usual. The Godot binary also
 needs a copy of the ROM next to it, and its path cannot contain spaces:
 
 ```powershell
+New-Item -ItemType Directory -Force godot/export/win64
 godot --headless --path godot --export-release "Windows Desktop" export/win64/libsm64-godot-demo.exe
 Copy-Item godot\baserom.us.z64 godot\export\win64\
 ```
@@ -227,7 +234,7 @@ python comparison\compare.py check --task galaxy --pilot --godot $godot --unity 
 python comparison\compare.py train --task parkour --engine godot --env $godot --seed 0 --timesteps 3000000
 python comparison\compare.py train --task parkour --engine unity --env $unity --seed 0 --timesteps 3000000
 # faster, with the Marios shared among 4 instances of the player
-python comparison\compare.py train --task parkour --engine unity --env $unity --seed 0 --timesteps 3000000 --processes 4 --speedup 100
+python comparison\compare.py train --task parkour --engine unity --env $unity --seed 0 --timesteps 3000000 --processes 4 --speedup 100 --out comparison/results/parallel
 python comparison\compare.py report --task parkour
 ```
 
@@ -248,7 +255,7 @@ GIFs in the [README](../README.md) were made.
 ## Tests
 
 `pytest tests` checks the task files, the level importer, the training scripts and that the
-task code of the two engines (observations, rewards, the planet math) gives the same
-numbers (`tests/parity` runs the Unity C# next to the GDScript; one test checks where gravity points and how strong it is on every shape). Physics, which needs the
-ROM and both engines, is what `compare.py check` above covers. Some tests need Godot or the
+task code of the two engines (observations, geometry, loss conditions and planet math) gives the same
+numbers (`tests/parity` runs the Unity C# next to the GDScript; one test checks where gravity points and how strong it is on every shape). Rewards and physics, which need the
+ROM and both engines, are checked by `compare.py check`. Some tests need Godot or the
 .NET SDK and are skipped without them.
