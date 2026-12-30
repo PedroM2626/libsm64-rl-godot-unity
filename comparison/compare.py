@@ -245,7 +245,44 @@ class ParallelBackend:
 
 BACKENDS = {"godot": GodotBackend, "unity": UnityBackend}
 DEFAULT_PORTS = {"godot": 11300, "unity": 5900}
+DEFAULT_PORT_STRIDE = 8
 DEFAULT_SPEEDUPS = {"godot": 32, "unity": 20}
+
+
+def parse_cpu_affinity(spec):
+    """Parse a hex bitmask (e.g. '0xFFFF') or comma-separated CPU indices (e.g. '0,1,2')."""
+    text = str(spec).strip()
+    if not text:
+        raise ValueError("CPU affinity cannot be empty")
+    if text.lower().startswith("0x"):
+        mask = int(text, 16)
+        if mask <= 0:
+            raise ValueError("CPU affinity bitmask must be positive")
+        return [i for i in range(mask.bit_length()) if (mask >> i) & 1]
+    cpus = sorted({int(part.strip()) for part in text.split(",")})
+    if not cpus or cpus[0] < 0:
+        raise ValueError("CPU affinity indices must be nonnegative integers")
+    return cpus
+
+
+def apply_cpu_affinity(spec):
+    """Pin the current process (and future child processes) to the requested logical CPUs."""
+    if spec is None:
+        return None
+    cpus = parse_cpu_affinity(spec)
+    import psutil
+    proc = psutil.Process()
+    available = set(proc.cpu_affinity())
+    valid = [c for c in cpus if c in available]
+    if not valid:
+        raise ValueError(f"Requested CPUs {cpus} are not available in {sorted(available)}")
+    proc.cpu_affinity(valid)
+    return valid
+
+
+def default_port(engine, seed):
+    """Base port for a training run, spaced so adjacent seeds do not collide up to 8 processes."""
+    return DEFAULT_PORTS[engine] + seed * DEFAULT_PORT_STRIDE
 
 
 class TaskVecEnv(VecEnv):
@@ -439,10 +476,12 @@ def train(args):
         sys.exit("Use a fresh --out to initialize from another run")
     if args.resume and not args.resume.is_file():
         sys.exit(f"Missing model: {args.resume}")
+    if args.cpu_affinity is not None:
+        apply_cpu_affinity(args.cpu_affinity)
     metadata = provenance(task, args.env)
     speedup = args.speedup or DEFAULT_SPEEDUPS[args.engine]
-    env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + args.seed,
-                   args.seed, speedup, args.processes)
+    port = args.port or default_port(args.engine, args.seed)
+    env = make_env(args.engine, args.env, task, port, args.seed, speedup, args.processes)
     callback = EpisodeLog(log, waypoints, checkpoint, args.checkpoint_interval, args.pause_file)
     try:
         cls = algorithm(args.algorithm)
@@ -500,10 +539,13 @@ def play(args):
     import torch
     from stable_baselines3.common.utils import set_random_seed
     torch.set_num_threads(1)
+    if args.cpu_affinity is not None:
+        apply_cpu_affinity(args.cpu_affinity)
     task = find_task(args.task)
     waypoints = len(load_task(task)["waypoints"])
+    speedup = args.speedup or DEFAULT_SPEEDUPS[args.engine]
     env = make_env(args.engine, args.env, task, args.port or DEFAULT_PORTS[args.engine] + 80, 0,
-                   DEFAULT_SPEEDUPS[args.engine])
+                   speedup)
     try:
         model = algorithm(args.algorithm).load(args.checkpoint, device="cpu")
         set_random_seed(args.seed)
@@ -800,6 +842,8 @@ def main(argv=None):
     sub.add_argument("--checkpoint-interval", type=positive, default=100_000)
     sub.add_argument("--episodes-per-env", type=positive, default=25)
     sub.add_argument("--pause-file", type=pathlib.Path)
+    sub.add_argument("--cpu-affinity", default=None,
+                     help="Pin process tree to logical CPUs (e.g. 0xFFFF or 0,1,2,3)")
     sub.set_defaults(run=train)
 
     sub = commands.add_parser("eval", help="Evaluate a model, also in the other engine")
@@ -808,10 +852,13 @@ def main(argv=None):
     sub.add_argument("--engine", required=True, choices=ENGINES)
     sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
     sub.add_argument("--port", type=positive, default=None)
+    sub.add_argument("--speedup", type=positive, default=None)
     sub.add_argument("--algorithm", choices=("ppo", "sac", "recurrent"), default="ppo")
     sub.add_argument("--episodes-per-env", type=positive, default=25)
     sub.add_argument("--seed", type=int, default=0)
     sub.add_argument("--output", type=pathlib.Path)
+    sub.add_argument("--cpu-affinity", default=None,
+                     help="Pin process tree to logical CPUs (e.g. 0xFFFF or 0,1,2,3)")
     sub.set_defaults(run=play)
 
     sub = commands.add_parser("report", help="Table and learning curves of the finished runs")

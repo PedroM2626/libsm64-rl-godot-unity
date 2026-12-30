@@ -28,8 +28,11 @@ def main():
     parser.add_argument("--godot", required=True)
     parser.add_argument("--unity", required=True)
     parser.add_argument("--out", type=Path, default=RESULTS / "campaign")
+    parser.add_argument("--cpu-affinity", default=None,
+                        help="Pin process tree to logical CPUs (e.g. 0xFFFF or 0,1,2,3)")
     args = parser.parse_args()
     players = ["--godot", args.godot, "--unity", args.unity]
+    affinity = ["--cpu-affinity", str(args.cpu_affinity)] if args.cpu_affinity is not None else []
     for task in ("parkour", "shapes", "bob"):
         find_task(task)
     for task, seed, count, algo, strategy in jobs():
@@ -39,7 +42,7 @@ def main():
         stage = subprocess.run([sys.executable, str(HERE / "suite.py"), *players, "--out", str(args.out / "train"),
                         "--tasks", task, "--seeds", str(seed), "--processes", str(count),
                         "--algorithms", algo, "--strategies", strategy, "--speedup", "100",
-                        "--pause-file", str(args.out / "PAUSE")])
+                        "--pause-file", str(args.out / "PAUSE"), *affinity])
         if stage.returncode == 75:
             print("Paused with a checkpoint.")
             return
@@ -47,7 +50,7 @@ def main():
         group = f"{algo}-{strategy}-p{count}"
         subprocess.run([sys.executable, str(HERE / "transfer.py"), str(args.out / "train" / group),
                         str(args.out / "transfer" / group), *players, "--tasks", task,
-                        "--algorithm", algo, "--cross-only"], check=True)
+                        "--algorithm", algo, "--speedup", "100", *affinity, "--cross-only"], check=True)
         report(args.out, args.out / "REPORT.md")
     print("Campaign complete.")
 

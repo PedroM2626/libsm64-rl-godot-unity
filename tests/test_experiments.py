@@ -158,3 +158,22 @@ def test_trace_detects_first_different_decision():
     peer["action"][0, 1, 0] = np.nan
     with pytest.raises(ValueError):
         list(differences(original, peer, 1, 0.001))
+
+
+def test_parse_cpu_affinity():
+    assert compare.parse_cpu_affinity("0xFFFF") == list(range(16))
+    assert compare.parse_cpu_affinity("0, 2, 2, 1") == [0, 1, 2]
+    for bad in ("", "0x0", "-1", "abc"):
+        with pytest.raises(ValueError):
+            compare.parse_cpu_affinity(bad)
+
+
+def test_default_ports_do_not_collide_for_adjacent_seeds():
+    for engine in compare.ENGINES:
+        used = []
+        for seed in range(5):
+            base = compare.default_port(engine, seed)
+            ports = set(range(base, base + 8))
+            assert all(ports.isdisjoint(other) for other in used)
+            assert base + 7 < compare.DEFAULT_PORTS[engine] + 50
+            used.append(ports)

@@ -4,6 +4,7 @@ from collections import defaultdict
 import hashlib
 import itertools
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,7 +46,9 @@ def report(root, dest):
         rows.append(f"| {name} | {source} | {target} | {len(runs)} | {np.mean(deterministic):.1%} "
                     f"| {np.mean(sampled):.1%} | {interval(sampled)} | {speed} |")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
+    tmp.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    tmp.replace(dest)
 
 
 def phases(task, strategy, seed, folder, budget):
@@ -97,6 +100,10 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
         cmd.extend(["--speedup", str(args.speedup)])
     if args.pause_file:
         cmd.extend(["--pause-file", str(args.pause_file)])
+    if args.port is not None:
+        cmd.extend(["--port", str(args.port)])
+    if args.cpu_affinity is not None:
+        cmd.extend(["--cpu-affinity", str(args.cpu_affinity)])
     for attempt in range(args.retries + 1):
         resume = final if final.exists() else checkpoint if checkpoint.exists() else previous
         if not final.exists() and not checkpoint.exists() and log.exists():
@@ -128,6 +135,9 @@ def main():
     parser.add_argument("--checkpoint-interval", type=positive, default=100000)
     parser.add_argument("--episodes-per-env", type=positive, default=25)
     parser.add_argument("--pause-file", type=Path)
+    parser.add_argument("--port", type=positive, default=None)
+    parser.add_argument("--cpu-affinity", default=None,
+                        help="Pin process tree to logical CPUs (e.g. 0xFFFF or 0,1,2,3)")
     parser.add_argument("--retries", type=int, default=1)
     args = parser.parse_args()
     dest = args.out / "REPORT.md"

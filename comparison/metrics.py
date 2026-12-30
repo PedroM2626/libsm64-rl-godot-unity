@@ -24,11 +24,17 @@ def provenance(task, exe):
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             pass
+    affinity = None
+    try:
+        import psutil
+        affinity = sorted(psutil.Process().cpu_affinity())
+    except (ImportError, AttributeError, OSError):
+        pass
     return dict(commit=command("git", "rev-parse", "HEAD"),
                 modified=bool(command("git", "status", "--porcelain")),
                 task_sha256=hashlib.sha256(task.read_bytes()).hexdigest(),
                 player=Path(exe).name, system=platform.platform(), cpu=platform.processor(),
-                python=platform.python_version(), versions=versions)
+                python=platform.python_version(), versions=versions, cpu_affinity=affinity)
 
 
 class Monitor:
