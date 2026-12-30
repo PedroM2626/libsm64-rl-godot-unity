@@ -47,14 +47,15 @@ python comparison/suite.py --godot godot/export/win64/libsm64-godot-demo.exe --u
 
 Open `comparison/results/quick/REPORT.md` for the results. Repeat the command to
 resume unfinished work. The [full campaign](comparison/EXPERIMENTS.md#full-campaign)
-runs 36 training jobs and can take days. Check saved progress with
-`python comparison/status.py`.
+runs 36 training jobs, one at a time or [several in parallel](comparison/EXPERIMENTS.md#parallel-campaign),
+and can take days. Check saved progress with `python comparison/status.py`.
 
 ## What has been trained
 
 The [comparison](comparison/README.md) tasks are where the two engines are measured
 against each other with the same PPO. The original runs used five seeds for Parkour
-and Galaxy and one seed each for Shapes and Bob.
+and Galaxy and one seed each for Shapes and Bob. The table shows those runs. A newer
+campaign has since finished [five seeds of Shapes](comparison/RESULTS.md#shapes-with-five-seeds).
 
 | Task | Godot | Unity |
 |---|---|---|
@@ -75,10 +76,11 @@ competitive modes, where being hit or caught must cost more than dying.
 ## Transfer between engines
 
 The first 22 transfer evaluations cover Parkour, Galaxy and Shapes. All ten Parkour
-policies and both Shapes policies retained their deterministic success rate after
+policies and both of these Shapes policies retained their deterministic success rate after
 switching engines. In Galaxy, nine of ten did. The [policy trace](comparison/RESULTS.md#why-matching-physics-can-still-give-different-outcomes)
 shows how a small difference in observations grew into a different outcome even
-though replaying the exact same actions passed the physics check.
+though replaying the exact same actions passed the physics check. In the ten Shapes
+policies of the newer campaign, deterministic success changed in seven after the switch.
 
 ## Tests
 

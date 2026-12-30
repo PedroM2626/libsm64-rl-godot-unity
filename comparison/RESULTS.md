@@ -1,6 +1,7 @@
 # Benchmark results and failure analysis
 
-Snapshot from 14 December 2026. [Reproduction commands](EXPERIMENTS.md) and
+Snapshot from 14 December 2026, with the five-seed Shapes results and the parallel training
+measurements added on 30 December. [Reproduction commands](EXPERIMENTS.md) and
 [per-seed measurements](measurements.csv) accompany these results. The source-engine
 scores come from the original saved runs. The transfer scores use the same saved
 policies in the opposite engine without further learning.
@@ -36,6 +37,26 @@ Python 3.10.11, NumPy 1.23.5 and SB3 2.3.2 on Windows. The first Shapes transfer
 reported a cloudpickle warning when restoring learning schedules. The policy loaded
 and completed evaluation. Later runs used the newer installed cloudpickle.
 These measurements do not isolate an engine effect on learning.
+
+## Shapes with five seeds
+
+The [campaign](EXPERIMENTS.md#full-campaign) trained Shapes from scratch with five seeds
+per engine, 3 million steps, two processes and speedup 100. These are new models, separate
+from the single-seed rows above. The [per-seed values](campaign_measurements.csv) use the
+same columns as the original table.
+
+| Trained in | Evaluated in | Seeds | Deterministic | Sampled | 95% interval |
+|---|---|---:|---:|---:|---|
+| Godot | Godot | 5 | 80.0% | 76.0% | 68.9–80.0% |
+| Godot | Unity | 5 | 72.5% | 74.7% | 64.7–81.5% |
+| Unity | Unity | 5 | 85.0% | 82.0% | 78.5–86.1% |
+| Unity | Godot | 5 | 90.0% | 81.8% | 75.3–85.6% |
+
+Every seed learned the course in both engines, with sampled success from 62% to 89.5% in
+the engine it was trained in. The intervals of the two engines overlap, so five seeds do
+not show a clear difference between them. Deterministic success changed after the switch
+in seven of the ten models, by 12.5 or 25 percentage points. Each of the eight slots
+accounts for 12.5 points, so that is one or two slots ending differently.
 
 ## Why matching physics can still give different outcomes
 
@@ -105,6 +126,25 @@ Treat these figures as preliminary. They cannot establish a universal optimum.
 | 4 | 2,485 | 2,765 |
 | 8 | 2,231 | 2,244 |
 
+### Parallel training and CPU affinity
+
+Measured on 30 December 2026 on an i9-14900HX with Bob, PPO, two processes per run and
+speedup 100. Single runs trained 61,440 steps and the three parallel runs 81,920 each.
+Every configuration was measured once, so small differences are not conclusive.
+
+| Configuration | CPUs | Godot steps/s | Unity steps/s | Total steps/s |
+|---|---|---:|---:|---:|
+| One run | all 32 | 1,750 | 1,891 | — |
+| One run | 0–15 | 1,903 | 2,015 | — |
+| Two Godot runs and one Unity run together | 0–15 | 1,488 and 1,496 | 1,566 | 4,465 |
+
+Three runs together gave 2.3 times the throughput of one pinned Godot run and 2.2 times
+that of one pinned Unity run, although each was about 21–22% slower than alone. The total
+divides all steps by the training time of the slowest run and excludes startup and evaluation.
+Speeds on this laptop also vary between days. Shapes runs in the campaign ranged from 253
+to 1,081 steps/s in Godot and from 461 to 2,226 in Unity with identical settings, so its
+training times do not compare the engines.
+
 ## Other training paths
 
 Both engines completed short Parkour runs of PPO, SAC and recurrent PPO at 4,096
@@ -123,6 +163,7 @@ last full results for those two separate scenes.
 ## Scope of this snapshot
 
 The 36-run [campaign](EXPERIMENTS.md#full-campaign) has a separate output directory
-and writes reports as the runs finish. The table above includes only complete
-transfer groups for Parkour, Shapes and Galaxy. Bob retains the original
+and writes reports as the runs finish. As of 30 December 2026 its ten Shapes runs and their
+transfers are complete, and Bob and the Parkour studies are pending. The first table
+includes only the original transfer groups for Parkour, Shapes and Galaxy. Bob retains the original
 source-engine results in the CSV. No incomplete training run contributes a score.

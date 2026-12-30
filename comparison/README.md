@@ -127,6 +127,8 @@ only 25–75% while their sampled success is 100%.
 
 ### Shapes (3,000,000 steps, one seed)
 
+This is the original run. The campaign later trained [five seeds per engine](RESULTS.md#shapes-with-five-seeds).
+
 ![Share of training episodes that reach the goal, by engine](learning_curves_shapes.png)
 
 | Engine | Success, deterministic | Success, sampled | Course covered, sampled | Training time |
@@ -177,8 +179,11 @@ With the 8 Marios of the tasks the gain is about 1.5 times, because each instanc
 with two; more Marios (change `agents` in the task file, which also changes the size of
 every PPO update) make it larger. In Unity, with 8 Marios and the default time scale of 20,
 more instances did not help (about 1,260 steps per second with 1, 2, 4 or 8), and 100 did,
-so pass `--speedup 100` together with `--processes`. A 40,000-step run with 4 instances works from start to evaluation in both engines; a full-length training with them was not repeated.
-PPO's own update is a single thread on top of this and was not sped up.
+so pass `--speedup 100` together with `--processes`. A 40,000-step run with 4 instances works from start to evaluation in both engines; a full-length training with 4 was not repeated. The
+[campaign](EXPERIMENTS.md#full-campaign) trains Shapes and Bob at full length with 2 instances.
+PPO's own update is a single thread on top of this and was not sped up. Running several
+independent trainings at once uses more of the CPU: three together reached about 2.2 times the
+total throughput of one (see [parallel training](RESULTS.md#parallel-training-and-cpu-affinity)).
 
 Another cost was in Godot: `LibSM64.mario_tick` copies Mario's mesh, about a thousand
 triangles, into Godot arrays on every tick, whether or not anyone draws it. The new

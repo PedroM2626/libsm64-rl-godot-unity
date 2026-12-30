@@ -30,6 +30,18 @@ The suite retries a failed training stage once by default. Set `--retries 0` to 
 To run just one engine use `--engines unity --unity $u`. Do not start two copies on the same
 ports or write into the same run concurrently. Each engine needs its own copy of the ROM.
 
+By default a training run uses the engine's base port (Godot 11300, Unity 5900) plus eight
+times the seed, and one port per process from there. Different seeds of one engine can
+therefore train at the same time with up to eight processes each. Two runs with the same
+engine and seed share ports, so give one of them another `--port`. Evaluations always start
+at the base port plus 80, so run them one at a time per engine or set `--port`.
+
+`--cpu-affinity` pins the trainer and its players to the given logical CPUs, as a hex mask
+(`0xFFFF` is CPUs 0 to 15) or a list (`0,1,2,3`). It is available in `compare.py train` and
+`eval`, `suite.py`, `transfer.py` and both campaign scripts. On a hybrid Intel CPU, use it to
+keep training on the performance cores. Which numbers those are depends on the processor.
+The CPUs used are saved in the training JSON.
+
 ## Full campaign
 
 ```powershell
@@ -37,8 +49,8 @@ python comparison/import_level.py godot/baserom.us.z64
 python comparison/campaign.py --godot $g --unity $u
 ```
 
-The plan is **36 training runs and 36 cross-engine evaluations**, executed sequentially.
-Allow several days depending on hardware. The total training budget is 138 million steps
+The plan is **36 training runs and 36 cross-engine evaluations**. `campaign.py` executes them
+sequentially, and the [parallel runner](#parallel-campaign) does the same work faster. Allow several days depending on hardware. The total training budget is 138 million steps
 before PPO rollout rounding. Each trained model is evaluated in the source engine and
 then in the other engine. Every evaluation uses 25 episodes per agent in each mode
 (200 deterministic and 200 sampled for the default eight agents).
@@ -59,7 +71,9 @@ The default output directory is `comparison/results/campaign`. Run
 `python comparison/status.py` from the root to see completed evaluations and the
 latest saved step count without opening either player. It reads the on-disk state,
 so it can lag live training by one checkpoint interval. Before the first checkpoint
-it shows zero saved steps. It does not test whether a process is still running.
+it shows zero saved steps. It does not test whether a process is still running, and a
+campaign that was killed leaves no error in its log. Check the process itself if the
+saved steps stop increasing.
 Intermediate stages appear while unfinished and are excluded from the count of 36.
 
 To pause, create a file
@@ -74,6 +88,37 @@ New-Item -ItemType File comparison/results/campaign/PAUSE
 Remove-Item -LiteralPath comparison/results/campaign/PAUSE
 python comparison/campaign.py --godot $g --unity $u
 ```
+
+### Parallel campaign
+
+```powershell
+python comparison/campaign_fast.py --godot $g --unity $u --parallel 3
+```
+
+`campaign_fast.py` runs the same 36 jobs with the same training settings and output
+directory. It continues a campaign started with `campaign.py`, skipping finished runs and
+resuming checkpoints. Never run both at the same time. The `PAUSE` file works the same way.
+
+| Phase | Jobs at a time |
+|---|---:|
+| Shapes, then Bob | `--parallel` (default 3) |
+| Parkour with 1, 2, 4 and 8 processes | 1, because these runs measure speed |
+| Parkour curriculum, randomized, SAC and recurrent PPO | `--parallel` |
+| Evaluations in the other engine, after each phase | 1 |
+
+- `--cpu-affinity` defaults to `0xFFFF`. Change it if CPUs 0 to 15 are not the ones you
+  want. At least one of them must exist.
+- `--speedup` defaults to 100. Keep it when continuing a campaign, because the suite
+  rejects changed settings.
+- If a job fails, the others in its phase still run. The campaign then stops before the
+  evaluations. Run the command again to retry.
+- Use the same Python environment for the whole campaign. The training JSON records the
+  package versions.
+- Runs that share the CPU report lower steps per second each. Do not compare those
+  figures with runs trained alone. See the [measurements](RESULTS.md#parallel-training-and-cpu-affinity).
+
+The process must outlive the window that started it. If that window closes, run the same
+command again. Up to one checkpoint interval of each active run is repeated.
 
 ## Custom grids and training methods
 
@@ -149,7 +194,7 @@ bootstrap seed of 42. A single seed has no interval. Five seeds still give limit
 precision. Repeated episodes from one model are not independent training replicates.
 
 Training JSON records the Git commit and working tree status, task hash, package versions,
-platform, CPU, RAM and player filename. With `psutil`, the monitor samples system CPU and
+platform, CPU, CPU affinity, RAM and player filename. With `psutil`, the monitor samples system CPU and
 the summed resident memory of the trainer and descendants about once per second.
 Shared pages may be counted multiple times. GPU utilization is the highest device value
 reported by `nvidia-smi` per sample across all applications. Missing sensors or short runs
