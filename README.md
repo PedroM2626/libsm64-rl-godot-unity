@@ -29,7 +29,8 @@ your own ROM, which libsm64 reads Mario's model and animations from.
 The two projects are independent: each has its own code, dependencies and
 documentation, and the commands in each document are relative to its folder.
 [`comparison/`](comparison) is the exception: it trains the same task in both
-engines and compares them (see [`comparison/README.md`](comparison/README.md)).
+engines and compares them (see [`comparison/README.md`](comparison/README.md)). It also has a
+prototype of a [faster engine](comparison/native/README.md) with no graphics.
 
 ## Reproduce a comparison
 

@@ -191,6 +191,12 @@ triangles, into Godot arrays on every tick, whether or not anyone draws it. The 
 without a window: about 15% more steps per second (1,690 to 1,940, median of five runs). The
 physics are the same: `compare.py check` still finds every episode identical in both engines.
 
+## A third engine
+
+[`native/`](native) is a prototype that runs the same tasks without a game engine. It matches
+both engines on the four tasks and steps them 3.6 to 16 times faster. It is not connected to
+training yet.
+
 ## Bob-omb Battlefield
 
 ```powershell
