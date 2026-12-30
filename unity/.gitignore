@@ -92,3 +92,7 @@ desktop.ini
 
 backup64*
 /Assets/ParkourRL/Models/Eval.meta
+
+# Scenes made by comparison/import_scene.py: levels of the original game must not be shared
+/[Aa]ssets/LocalLevels/
+/[Aa]ssets/LocalLevels.meta

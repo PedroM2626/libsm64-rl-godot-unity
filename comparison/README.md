@@ -197,6 +197,69 @@ physics are the same: `compare.py check` still finds every episode identical in 
 both engines on the four tasks and steps them 3.6 to 16 times faster. It is not connected to
 training yet.
 
+## Moving levels between the engines
+
+`export_level.py` turns a scene of either engine into a task file, which all of them can play:
+
+```powershell
+# What libsm64 collides with in the scene, and the names of its objects
+python comparison\export_level.py unity --exe "C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe" --scene Assets/ParkourRL/Scenes/CompetitiveParkour.unity --list
+# The task: where Mario starts and what he must reach, in order
+python comparison\export_level.py unity --exe "C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe" --scene Assets/ParkourRL/Scenes/CompetitiveParkour.unity --spawn SpawnPoint --waypoints Platform_1 Platform_2 Goal --out comparison\tasks\local\competitive.json
+# The same for Godot (.NET)
+python comparison\export_level.py godot --exe <godot> --scene res://rl_parkour/parkour_env.tscn --spawn RLMario --waypoints MidPlatform Target --out comparison\tasks\local\godot_parkour.json
+```
+
+Then use `--task competitive`. The geometry comes from the group `libsm64_static_surfaces` in
+Godot and from the `SM64StaticTerrain` components in Unity, as in the games. Close the Unity
+Editor first, or use *Tools > SM64 > Export level geometry...* in it and pass the file with
+`--raw`. An exported Godot player also works as `--exe`, but the resources that a scene uses
+are then the ones it was exported with.
+
+- A waypoint may be a marker, which is moved down to the floor, or a platform, which means its
+  top. `--route` adds the waypoints of a walkable way between them. It only knows short jumps,
+  so courses with long ones need their platforms named.
+- The scene as saved is exported. What scripts build or move when the game starts is not in it,
+  and the platforms that move are left out with a warning.
+- Tasks have a surface type per triangle, but no terrain type or force. The exporter warns when
+  a scene uses them.
+- The start may move up to 8 units, because Godot keeps it in meters: a height of 15 came back
+  as 15.000001, and Mario began in the air there and on the ground in the others.
+- A floor exactly 200 units above another is at the height of the ground samples. There Unity
+  can round the other way and see it when the others do not. The exporter warns about it;
+  moving the floor by one unit is enough.
+
+Six scenes were exported and played in the three engines, with the pilot and with random
+actions (4,000 decisions each). All 24 comparisons with the native engine matched within
+0.001 after raising a floor by one unit in the two scenes that had the tie above.
+
+`import_scene.py` goes the other way, from a task file to a scene that can be edited:
+
+```powershell
+python comparison\import_scene.py unity --exe "C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe" --task parkour
+python comparison\import_scene.py godot --exe <godot> --task bob
+# After editing it: the same rewards and limits, with the new geometry, start and waypoints
+python comparison\export_level.py unity --exe "C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe" --scene Assets/LocalLevels/parkour.unity --settings comparison\tasks\parkour.json --out comparison\tasks\local\parkour_edited.json
+```
+
+To take a Godot scene to Unity, or the opposite, export it and import the task.
+
+- Scenes go to `godot/local_levels/` and `unity/Assets/LocalLevels/`, which git ignores because
+  levels of the original game must not be shared. `--scene` saves elsewhere. An existing scene
+  is only replaced with `--force`.
+- Boxes become boxes. Other triangles are grouped into meshes: the ones that share corners and
+  have the same surface type stay together. Each surface type has its color.
+- `Markers/Spawn` and `Markers/Waypoint_000`, `_001`... are the start and the waypoints. They
+  can be moved, added or deleted, and are exported where they are, without `--spawn` or
+  `--waypoints`.
+- Only the level is made: no Mario, textures or scripts. Planets cannot be imported, because the
+  engines build them and their gravity when the task starts.
+
+Parkour and Bob-omb Battlefield were taken to both engines and back, and a Godot scene to Unity
+and back. Every triangle returned (the faces of a box may be cut along the other diagonal), and
+the native engine played the same episodes in the original and in the copy, with the pilot and
+with random actions.
+
 ## Bob-omb Battlefield
 
 ```powershell

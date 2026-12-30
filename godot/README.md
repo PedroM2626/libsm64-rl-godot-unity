@@ -110,6 +110,7 @@ and `gymnasium<=1.0.0`; the comments in the files explain the rest.
 ├── rl_chase/                 # environment 2: chaser against runner
 ├── rl_brawl/                 # environment 3: multi-agent team battle
 ├── rl_compare/               # the task shared with Unity (see ../comparison)
+├── level_tools/              # reads and builds scenes for ../comparison (export_level.py, import_scene.py)
 ├── rl_common/                # SB3 training (train_sb3.py) and arena setup (rl_arena.gd)
 ├── docs/                     # addon manual (manual.md and images)
 ├── export_presets.cfg        # Windows / Linux / macOS / Web presets
