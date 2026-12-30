@@ -12,7 +12,10 @@ sys.path.insert(0, str(ROOT / "comparison"))
 from export_level import find_node, make_task, read_scene, survives_godot  # noqa: E402
 
 PLAYER = ROOT / "godot" / "export" / "win64" / "libsm64-godot-demo.exe"
-GODOT = os.environ.get("GODOT") or (str(PLAYER) if PLAYER.is_file() else None)
+# The editor needs the compiled extension, which is not in git. The player brings its own.
+SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+EXTENSION = any((ROOT / "godot/addons/libsm64_godot/extension/bin").glob(f"libsm64gd.{SYSTEM}.template_debug*"))
+GODOT = (os.environ.get("GODOT") if EXTENSION else None) or (str(PLAYER) if PLAYER.is_file() else None)
 
 
 def floor(path, x0, x1, y, **properties):
@@ -89,7 +92,7 @@ def test_route():
         make_task(scene, "t", "Spawn", ["Island"], route=True)
 
 
-@pytest.mark.skipif(not GODOT, reason="needs Godot (set GODOT) or the exported player")
+@pytest.mark.skipif(not GODOT, reason="needs Godot (set GODOT) with the compiled extension, or the exported player")
 def test_godot_scene():
     scene = read_scene("godot", GODOT, "res://rl_parkour/parkour_env.tscn", timeout=60)
     assert [item["path"] for item in scene["objects"]] == [f"Platforms/{n}Platform" for n in ("Start", "Mid", "End")]

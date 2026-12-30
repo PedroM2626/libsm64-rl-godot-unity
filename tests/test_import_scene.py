@@ -101,7 +101,7 @@ def test_existing_scene_is_kept():
     assert scene.read_bytes() == before
 
 
-@pytest.mark.skipif(not GODOT, reason="needs Godot (set GODOT) or the exported player")
+@pytest.mark.skipif(not GODOT, reason="needs Godot (set GODOT) with the compiled extension, or the exported player")
 def test_godot_round_trip(tmp_path):
     corners, kinds = corners_of(PARKOUR)
     kinds = kinds.copy()
