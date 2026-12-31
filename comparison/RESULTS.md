@@ -1,7 +1,7 @@
 # Benchmark results and failure analysis
 
-Snapshot from 14 December 2026, with the five-seed Shapes results and the parallel training
-measurements added on 30 December. [Reproduction commands](EXPERIMENTS.md) and
+Snapshot from 14 December 2026, with the results of the 36-run campaign and new speed
+measurements added on 30 and 31 December. [Reproduction commands](EXPERIMENTS.md) and
 [per-seed measurements](measurements.csv) accompany these results. The source-engine
 scores come from the original saved runs. The transfer scores use the same saved
 policies in the opposite engine without further learning.
@@ -42,8 +42,8 @@ These measurements do not isolate an engine effect on learning.
 
 The [campaign](EXPERIMENTS.md#full-campaign) trained Shapes from scratch with five seeds
 per engine, 3 million steps, two processes and speedup 100. These are new models, separate
-from the single-seed rows above. The [per-seed values](campaign_measurements.csv) use the
-same columns as the original table.
+from the single-seed rows above. The [per-seed values](campaign_measurements.csv) of
+the whole campaign use the same columns as the original table plus the training method.
 
 | Trained in | Evaluated in | Seeds | Deterministic | Sampled | 95% interval |
 |---|---|---:|---:|---:|---|
@@ -57,6 +57,47 @@ the engine it was trained in. The intervals of the two engines overlap, so five 
 not show a clear difference between them. Deterministic success changed after the switch
 in seven of the ten models, by 12.5 or 25 percentage points. Each of the eight slots
 accounts for 12.5 points, so that is one or two slots ending differently.
+
+## Bob with five seeds
+
+The campaign also trained Bob from scratch with five seeds per engine, 6 million steps,
+two processes and speedup 100.
+
+| Trained in | Evaluated in | Seeds | Deterministic | Sampled | 95% interval |
+|---|---|---:|---:|---:|---|
+| Godot | Godot | 5 | 0% | 24.0% | 4.4–56.4% |
+| Godot | Unity | 5 | 15% | 24.2% | 4.3–57.9% |
+| Unity | Unity | 5 | 60% | 34.1% | 17.1–58.5% |
+| Unity | Godot | 5 | 60% | 32.3% | 15.8–55.4% |
+
+Six million steps are not enough to learn Bob reliably. Only one seed per engine passed 80%
+sampled success. The others stayed between 3% and 19.5% in Godot and between 10% and 30% in
+Unity. The intervals overlap widely, so these runs do not show that one engine trains better.
+Sampled success barely changed after the switch. Deterministic success changed in one of the
+ten models: Godot seed 0 went from 0% in Godot to 75% in Unity.
+
+## Parkour training methods
+
+Each method trained once per engine with seed 0, 3 million steps and two processes. A single
+seed cannot separate the effect of a method from chance: in the first table, five Parkour
+seeds of the same PPO varied widely in Unity. The values are sampled success, with
+deterministic success in brackets.
+
+| Method | Godot | Godot policy in Unity | Unity | Unity policy in Godot |
+|---|---:|---:|---:|---:|
+| PPO | 66.0% (100%) | 68.0% (100%) | 89.0% (100%) | 87.5% (100%) |
+| Curriculum | 0% (0%) | 0% (0%) | 51.0% (100%) | 48.0% (100%) |
+| Randomized | 76.0% (100%) | 81.5% (100%) | 83.5% (100%) | 88.0% (100%) |
+| SAC | 81.5% (100%) | 84.5% (100%) | 0% (0%) | 0% (0%) |
+| Recurrent PPO | 0% (0%) | 0.5% (0%) | 6.5% (0%) | 3.0% (0%) |
+
+- Every policy kept its deterministic result after the switch, including the failures.
+- The Godot curriculum run solved both shortened courses but never got past 80% of the full
+  one during its last stage.
+- Recurrent PPO trained at about 120 steps/s with two runs at once, close to seven hours per
+  run, and rarely finished the course.
+- Training PPO with 1, 2, 4 or 8 processes produced identical weights in each engine. Those
+  runs are one result, not four, and the per-seed values list them once.
 
 ## Why matching physics can still give different outcomes
 
@@ -114,17 +155,21 @@ episodes at the time limit of the replay.
 | Shapes | 32 | 13 |
 | Bob | 16 | 0 |
 
-The table below measures a single 40,960-step PPO training segment in Parkour for
-each configuration. It includes policy updates, excludes startup and evaluation,
-and uses seed 0, eight agents and speedup 100. A transfer job ran concurrently.
-Treat these figures as preliminary. They cannot establish a universal optimum.
+The table below shows PPO training speed in Parkour, measured on 31 December 2026 on an idle
+i9-14900HX pinned to CPUs 0–15. Each value is the mean of two 81,920-step runs with seed 0,
+eight agents and speedup 100, the second round in reverse order. It includes policy updates
+and excludes startup and evaluation. The two runs of each configuration differed by at most 4%.
 
 | Processes | Godot steps/s | Unity steps/s |
 |---:|---:|---:|
-| 1 | 2,179 | 1,466 |
-| 2 | 2,608 | 2,916 |
-| 4 | 2,485 | 2,765 |
-| 8 | 2,231 | 2,244 |
+| 1 | 2,301 | 3,009 |
+| 2 | 2,873 | 3,343 |
+| 4 | 2,783 | 3,397 |
+| 8 | 2,625 | 2,778 |
+
+Two processes gave most of the gain, 25% in Godot and 11% in Unity. Eight were slower than two
+in both engines. The campaign's own Parkour runs with 1 to 8 processes shared the computer with
+other programs, so the speeds in its report are not a valid scaling comparison.
 
 ### Parallel training and CPU affinity
 
@@ -150,7 +195,8 @@ training times do not compare the engines.
 Both engines completed short Parkour runs of PPO, SAC and recurrent PPO at 4,096
 steps, and staged PPO at 8,192 steps for both curriculum and randomized variants.
 Each staged run loaded its preceding checkpoint at steps 2,048 and 4,096.
-These small budgets test execution only. The full campaign runs separately.
+These small budgets test execution only. The [campaign](#parkour-training-methods) has the
+full-length runs.
 
 Unity Team Battle connected both team IDs, trained MA-POCA with self-play and
 exported an ONNX model at step 6,010 using the [short configuration](../unity/config/team_battle_smoke.yaml).
@@ -162,8 +208,8 @@ last full results for those two separate scenes.
 
 ## Scope of this snapshot
 
-The 36-run [campaign](EXPERIMENTS.md#full-campaign) has a separate output directory
-and writes reports as the runs finish. As of 30 December 2026 its ten Shapes runs and their
-transfers are complete, and Bob and the Parkour studies are pending. The first table
-includes only the original transfer groups for Parkour, Shapes and Galaxy. Bob retains the original
-source-engine results in the CSV. No incomplete training run contributes a score.
+The 36-run [campaign](EXPERIMENTS.md#full-campaign) finished on 31 December 2026 with all 36
+trainings and 36 transfers. Its Unity SAC run first failed because two jobs shared a network
+port, and was trained from the start on another port. The first table
+includes only the original transfer groups for Parkour, Shapes and Galaxy. The original Bob
+runs keep their source-engine results in `measurements.csv`. No incomplete training run contributes a score.

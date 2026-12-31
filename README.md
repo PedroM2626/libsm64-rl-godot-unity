@@ -57,7 +57,9 @@ and can take days. Check saved progress with `python comparison/status.py`.
 The [comparison](comparison/README.md) tasks are where the two engines are measured
 against each other with the same PPO. The original runs used five seeds for Parkour
 and Galaxy and one seed each for Shapes and Bob. The table shows those runs. A newer
-campaign has since finished [five seeds of Shapes](comparison/RESULTS.md#shapes-with-five-seeds).
+campaign has since finished five seeds of [Shapes](comparison/RESULTS.md#shapes-with-five-seeds)
+and [Bob](comparison/RESULTS.md#bob-with-five-seeds), and one seed of five
+[training methods](comparison/RESULTS.md#parkour-training-methods) in Parkour.
 
 | Task | Godot | Unity |
 |---|---|---|
@@ -81,8 +83,9 @@ The first 22 transfer evaluations cover Parkour, Galaxy and Shapes. All ten Park
 policies and both of these Shapes policies retained their deterministic success rate after
 switching engines. In Galaxy, nine of ten did. The [policy trace](comparison/RESULTS.md#why-matching-physics-can-still-give-different-outcomes)
 shows how a small difference in observations grew into a different outcome even
-though replaying the exact same actions passed the physics check. In the ten Shapes
-policies of the newer campaign, deterministic success changed in seven after the switch.
+though replaying the exact same actions passed the physics check. In the newer
+campaign, deterministic success changed after the switch in seven of the ten Shapes policies,
+one of the ten Bob policies and none of the Parkour ones.
 
 ## Tests
 
