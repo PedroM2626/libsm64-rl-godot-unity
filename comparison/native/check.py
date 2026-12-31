@@ -9,7 +9,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import compare
-from native.engine import NativeBackend, library_path
 
 
 def main():
@@ -27,10 +26,9 @@ def main():
     if not players:
         parser.error("Set --godot, --unity or both")
     compare.apply_cpu_affinity(args.cpu_affinity)
-    compare.BACKENDS["native"] = NativeBackend
     task = compare.find_task(args.task)
 
-    native, inputs = compare.replay("native", library_path(), task, args.decisions, None, None, args.pilot)
+    native, inputs = compare.replay("native", None, task, args.decisions, None, None, args.pilot)
     failed = False
     for engine, exe in players.items():
         other, _ = compare.replay(engine, exe, task, args.decisions, compare.DEFAULT_PORTS[engine] + args.port_offset,

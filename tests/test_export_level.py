@@ -9,7 +9,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "comparison"))
-from export_level import find_node, make_task, read_scene, survives_godot  # noqa: E402
+from export_level import find_node, make_task, planet_field, read_planet, read_scene, survives_godot  # noqa: E402
 
 PLAYER = ROOT / "godot" / "export" / "win64" / "libsm64-godot-demo.exe"
 # The editor needs the compiled extension, which is not in git. The player brings its own.
@@ -90,6 +90,63 @@ def test_route():
     scene = level(floor("Path", -500, 500, 0), floor("Island", 5000, 6000, 0), Spawn=[0, 50, 0])
     with pytest.raises(ValueError, match="leave it out"):
         make_task(scene, "t", "Spawn", ["Island"], route=True)
+
+
+def planet(shape, scale=(1, 1, 1), turn=((1, 0, 0), (0, 1, 0), (0, 0, 1)), **values):
+    axes = (np.array(turn, float) * scale).T.ravel().tolist()
+    return {"path": f"Planets/{shape}", "shape": shape, "center": [0, 0, 0], "axes": axes, "radius": 600, "size": [600, 400, 200],
+            "major": 500, "minor": 200, "inner": 450, "opening": 40, "strength": 1, "inner_strength": 1, "falloff": 100, **values}
+
+
+QUARTER = ((0, 0, 1), (0, 1, 0), (-1, 0, 0))
+LYING = ((1, 0, 0), (0, 0, -1), (0, 1, 0))
+
+
+def test_planets_keep_their_shape():
+    assert read_planet(planet("sphere", (2, 2, 2), LYING)) == \
+        {"shape": "sphere", "center": [0, 0, 0], "radius": 1200, "strength": 1, "falloff": 200}
+    assert read_planet(planet("box", (2, 1, 1)))["size"] == [1200, 400, 200]
+    assert read_planet(planet("box", (2, 1, 1), QUARTER))["size"] == [200, 400, 1200]
+    assert read_planet(planet("torus", turn=QUARTER))["major"] == 500
+    assert read_planet(planet("sphere", strength=0.699999988))["strength"] == 0.7
+    tilted = ((0.8, -0.6, 0), (0.6, 0.8, 0), (0, 0, 1))
+    upside_down = ((1, 0, 0), (0, -1, 0), (0, 0, -1))
+    read_planet(planet("torus", turn=upside_down))
+    for bad, message in [(planet("sphere", (1, 2, 1)), "stretched"), (planet("box", turn=tilted), "turned"),
+                         (planet("torus", turn=LYING), "turned"), (planet("hollow", turn=upside_down), "turned"),
+                         (planet("hollow", inner=700), "cavity"), (planet("torus", minor=500), "thick"),
+                         (planet("sphere", (0, 0, 0)), "no size"), (planet("box", size=[0, 1, 1]), "no size")]:
+        with pytest.raises(ValueError, match=message):
+            read_planet(bad)
+
+
+@pytest.mark.parametrize("shape, point, distance, up", [
+    ("sphere", [0, -700, 0], 100, [0, -1, 0]), ("box", [350, 0, 0], 50, [1, 0, 0]), ("box", [0, 190, 0], -10, [0, 1, 0]),
+    ("torus", [500, 230, 0], 30, [0, 1, 0]), ("torus", [280, 0, 0], 20, [-1, 0, 0]),
+    ("hollow", [0, -440, 0], 10, [0, 1, 0]), ("hollow", [0, -610, 0], 10, [0, -1, 0])])
+def test_up_on_a_planet(shape, point, distance, up):
+    found, way = planet_field(read_planet(planet(shape)), point)
+    assert found == pytest.approx(distance) and way == pytest.approx(up)
+
+
+def test_task_with_planets():
+    scene = level(floor("Floor", -500, 500, 0), Spawn=[0, 700, 0], Side=[650, 0, 0], Below=[0, -900, 0])
+    scene["planets"] = [planet("sphere"), planet("sphere", center=[0, 0, 5000], path="Planets/Far")]
+    task, warnings = make_task(scene, "t", "Spawn", ["Side", "Below"])
+    assert len(warnings) == 1 and "left out" in warnings[0]
+    assert task["spawn"] == [0, 600, 0] and [w["p"] for w in task["waypoints"]] == [[600, 0, 0], [0, -600, 0]]
+    assert "surfaces" not in task and len(task["planets"]) == 2
+    json.dumps(task)
+    # Under a planet, the start is moved down, away from it.
+    assert not survives_godot(-15)
+    scene["planets"][0]["radius"] = 15
+    assert make_task(scene, "t", "Below", ["Side"], radius=5)[0]["spawn"] == [0, -16, 0]
+    assert len(make_task(scene, "t", "Spawn", ["Side"], exclude=["Far"], radius=5)[0]["planets"]) == 1
+    with pytest.raises(ValueError, match="--route"):
+        make_task(scene, "t", "Spawn", ["Side"], route=True)
+    scene["nodes"].append({"path": "Planets/Far", "p": [0, 0, 5000]})
+    with pytest.raises(ValueError, match="is a planet"):
+        make_task(scene, "t", "Spawn", ["Far"])
 
 
 @pytest.mark.skipif(not GODOT, reason="needs Godot (set GODOT) with the compiled extension, or the exported player")

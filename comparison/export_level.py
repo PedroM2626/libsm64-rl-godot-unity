@@ -7,7 +7,8 @@
       --spawn SpawnPoint --waypoints Goal --route --out comparison/tasks/local/competitive.json
 
 The level is what the scene gives libsm64: the nodes of the group libsm64_static_surfaces in
-Godot and the objects with SM64StaticTerrain in Unity. Close the Unity Editor first.
+Godot and the objects with SM64StaticTerrain in Unity. Planets are the nodes with level_planet.gd
+and the objects with LevelPlanet. Close the Unity Editor first.
 """
 import argparse
 import itertools
@@ -32,6 +33,10 @@ FALL = 300
 DEATH_FLOOR = 1700
 # How high above Mario the engines sample the ground.
 PROBE_HEIGHT = 200
+# Height of a floor that is not there, as in tasks/galaxy.json.
+NOWHERE = -1000000
+SHAPES = ("sphere", "box", "torus", "hollow")
+MIXED = "the engines do not support other surfaces next to planets"
 UNITY_ERRORS = ("[LevelExporter]", "[LevelImporter]", "error CS", "another Unity instance", "license", "Exception")
 
 
@@ -114,6 +119,85 @@ def survives_godot(value):
     return np.float32(np.float32(value) / np.float32(100)) * np.float32(100) == value
 
 
+def tidy(value, digits):
+    """Without the noise of single precision, and whole where it is."""
+    value = round(float(value), digits)
+    return int(value) if value.is_integer() else value
+
+
+def read_planet(raw):
+    """A planet of a scene in the form of the tasks, with its scale and quarter turns applied."""
+    shape, path = raw["shape"], raw["path"]
+    axes = np.array(raw["axes"], float).reshape(3, 3).T
+    scale = np.linalg.norm(axes, axis=0)
+    if scale.min() < 1e-6:
+        raise ValueError(f"{path} has no size")
+    turn = axes / scale
+    planet = {"shape": shape, "center": [tidy(v, 3) for v in raw["center"]]}
+    if shape == "box":
+        whole = np.abs(turn).round()
+        if np.abs(np.abs(turn) - whole).max() > 1e-4:
+            raise ValueError(f"{path} is turned. Boxes with gravity can only have quarter turns")
+        planet["size"] = [tidy(v, 3) for v in whole @ (scale * raw["size"])]
+    else:
+        if np.ptp(scale) > 1e-4 * scale.max():
+            raise ValueError(f"{path} is stretched. Only boxes can have a different scale on each axis")
+        upright = turn[1, 1] if shape == "hollow" else abs(turn[1, 1])
+        if shape != "sphere" and upright < 1 - 1e-6:
+            raise ValueError(f"{path} is turned. The ring of a torus must lie flat, and a hollow planet open upward")
+        lengths = {"sphere": ["radius"], "torus": ["major", "minor"], "hollow": ["radius", "inner"]}[shape]
+        planet.update({name: tidy(raw[name] * scale[0], 3) for name in lengths})
+    if min(planet.get("size") or [planet[name] for name in lengths]) <= 0:
+        raise ValueError(f"{path} has no size")
+    if shape == "torus" and planet["minor"] >= planet["major"]:
+        raise ValueError(f"{path}: the tube is as thick as the ring")
+    if shape == "hollow":
+        if planet["inner"] >= planet["radius"]:
+            raise ValueError(f"{path}: the cavity is larger than the planet")
+        planet["opening"] = tidy(raw["opening"], 4)
+        planet["inner_strength"] = tidy(raw["inner_strength"], 6)
+    planet["strength"] = tidy(raw["strength"], 6)
+    planet["falloff"] = tidy(raw["falloff"] * scale.mean(), 3)
+    if planet["falloff"] < 0:
+        raise ValueError(f"{path}: the falloff is negative")
+    return planet
+
+
+def planet_field(planet, point):
+    """(distance from the surface, which way is up) at a point, as in compare_task.gd."""
+    away = np.array(point, float) - planet["center"]
+    length = np.linalg.norm(away)
+    if planet["shape"] == "box":
+        half = np.array(planet["size"]) / 2
+        outside = away - np.clip(away, -half, half)
+        if outside.any():
+            return np.linalg.norm(outside), outside / np.linalg.norm(outside)
+        axis = int((half - np.abs(away)).argmin())
+        up = np.zeros(3)
+        up[axis] = 1 if away[axis] >= 0 else -1
+        return abs(away[axis]) - half[axis], up
+    if planet["shape"] == "torus":
+        flat = np.array([away[0], 0, away[2]])
+        around = np.linalg.norm(flat)
+        ring = flat / around if around > 1e-6 else np.array([1.0, 0, 0])
+        away = away - ring * planet["major"]
+        length = np.linalg.norm(away)
+        return length - planet["minor"], away / length if length > 1e-6 else np.array([0, 1.0, 0])
+    up = away / length if length > 1e-6 else np.array([0, 1.0, 0])
+    if planet["shape"] == "hollow" and length < (planet["radius"] + planet["inner"]) / 2:
+        return planet["inner"] - length, -up
+    return length - planet["radius"], up
+
+
+def planet_ground(level, planets, name):
+    """The closest point of a planet to an object, and which way is up there."""
+    node = find_node(level, name)
+    if any(raw["path"] == node["path"] for raw in level["planets"]):
+        raise ValueError(f"{name!r} is a planet, which has no single top. Put an empty object on it instead")
+    distance, up = min((planet_field(planet, node["p"]) for planet in planets), key=lambda found: found[0])
+    return [round(float(x)) for x in np.array(node["p"]) - distance * up], up
+
+
 def imported_markers(level):
     """The start and the waypoints that import_scene.py leaves in a scene."""
     markers = {item["path"].rsplit("/", 1)[-1]: item["path"] for item in level["nodes"]
@@ -139,12 +223,18 @@ def make_task(level, name, spawn=None, waypoints=None, route=False, exclude=(), 
     radius = radius or settings["waypoint_radius"]
     fall_below = settings["fall_below"] if fall_below is None else fall_below
     warnings = list(level["warnings"])
-    objects = level["objects"]
+    objects, planets = level["objects"], level.get("planets") or []
     for unwanted in exclude:
-        found = matching(objects, unwanted)
+        found = matching([*objects, *planets], unwanted)
         if not found:
             raise ValueError(f"No surfaces are called {unwanted!r}. See --list")
         objects = [item for item in objects if item not in found]
+        planets = [item for item in planets if item not in found]
+    if planets:
+        if objects:
+            warnings.append(f"{MIXED}, so those were left out")
+        return planet_task(level, name, spawn, waypoints, exact, route, planets,
+                           agents, max_decisions, radius, fall_below, settings), warnings
     corners, surfaces = [], []
     for item in objects:
         triangles = np.array(item["triangles"], int).reshape(-1, 3, 3)
@@ -204,6 +294,30 @@ def make_task(level, name, spawn=None, waypoints=None, route=False, exclude=(), 
     return task, warnings
 
 
+def planet_task(level, name, spawn, waypoints, exact, route, planets, agents, max_decisions, radius, fall_below, settings):
+    """The task of a scene with planets, where the ground and the way up depend on the place."""
+    if route:
+        raise ValueError("--route only knows floors, not planets: name the waypoints instead")
+    planets = [read_planet(raw) for raw in planets]
+
+    def position(marker):
+        return [round(x) for x in find_node(level, marker)["p"]] if marker in exact \
+            else planet_ground(level, planets, marker)[0]
+
+    start, points = position(spawn), [position(w) for w in waypoints]
+    # As on the floors of the other scenes, but away from the ground instead of toward +y.
+    _, up = min((planet_field(planet, start) for planet in planets), key=lambda found: found[0])
+    start = [next(v for v in itertools.count(value, 1 if way >= 0 else -1) if survives_godot(v))
+             for value, way in zip(start, up)]
+    for a, b in zip([start, *points], points):
+        if math.dist(a, b) <= radius:
+            raise ValueError(f"{a} and {b} are within the waypoint radius of {radius}")
+    return {"name": name, "agents": agents, "ticks_per_decision": settings["ticks_per_decision"],
+            "max_decisions": max_decisions, "spawn": start, "waypoint_radius": radius,
+            "fall_below": NOWHERE if fall_below is None else fall_below, "death_floor": NOWHERE,
+            "rewards": settings["rewards"], "waypoints": [{"p": p} for p in points], "boxes": [], "planets": planets}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("engine", choices=["godot", "unity"])
@@ -237,6 +351,8 @@ def main():
             print("Surfaces:")
             for item in level["objects"]:
                 print(f"  {item['path']}: {len(item['triangles']) // 9} triangles, type {item['surface']:#06x}")
+            for raw in level.get("planets") or []:
+                print(f"  {raw['path']}: planet, {raw['shape']}")
             print("Objects (libsm64 units):")
             for node in level["nodes"]:
                 print(f"  {node['path']}: {[round(x) for x in node['p']]}")
@@ -252,7 +368,8 @@ def main():
     args.out.write_text(json.dumps(task) + "\n", encoding="utf-8")
     for warning in warnings:
         print("Warning:", warning)
-    print(f"{args.out}: {len(task['surfaces'])} triangles, {len(task['waypoints'])} waypoints, "
+    level = f"{len(task['planets'])} planets" if task.get("planets") else f"{len(task['surfaces'])} triangles"
+    print(f"{args.out}: {level}, {len(task['waypoints'])} waypoints, "
           f"from {task['spawn']} to {task['waypoints'][-1]['p']}, lost below {task['fall_below']}")
 
 

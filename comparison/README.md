@@ -193,9 +193,9 @@ physics are the same: `compare.py check` still finds every episode identical in 
 
 ## A third engine
 
-[`native/`](native) is a prototype that runs the same tasks without a game engine. It matches
-both engines on the four tasks and steps them 3.6 to 16 times faster. It is not connected to
-training yet.
+[`native/`](native) runs the same tasks without a game engine. It matches both engines on the four
+tasks and steps them 3.6 to 16 times faster. [Training with it](native/README.md#train) in Parkour is more
+than twice as fast, and its policies play the same in Godot and Unity.
 
 ## Moving levels between the engines
 
@@ -252,8 +252,27 @@ To take a Godot scene to Unity, or the opposite, export it and import the task.
 - `Markers/Spawn` and `Markers/Waypoint_000`, `_001`... are the start and the waypoints. They
   can be moved, added or deleted, and are exported where they are, without `--spawn` or
   `--waypoints`.
-- Only the level is made: no Mario, textures or scripts. Planets cannot be imported, because the
-  engines build them and their gravity when the task starts.
+- Only the level is made: no Mario, textures or scripts.
+
+### Planets
+
+Tasks with gravity of their own, like `galaxy` and `shapes`, become objects under `Planets`, with
+the script `level_planet.gd` in Godot and the component `LevelPlanet` in Unity. Their shape, size in
+meters and gravity are edited in the inspector, and the object shows the surface that the task will
+have. A new planet is a copy of one of these, or a `MeshInstance3D` or empty object with the script.
+
+- The scene only shows the planets. Their gravity exists in the task, so play it there.
+- A planet may be scaled evenly. Boxes may also be stretched and given quarter turns. The ring of a
+  torus must lie flat and the opening of a hollow planet must point up, because tasks have nothing
+  to say otherwise. The exporter refuses the rest.
+- `--spawn` and `--waypoints` move a marker to the nearest planet. A planet itself cannot be a
+  waypoint, and `--route` does not work on planets.
+- The engines do not support other surfaces next to planets. The exporter leaves them out with a warning.
+- Godot players exported before `level_planet.gd` existed cannot open these scenes. Use the editor
+  or export the player again.
+
+`galaxy` and `shapes` came back identical from both engines. A level with a box stretched and turned
+in the Unity Editor played the same in the three engines (8,000 decisions).
 
 Parkour and Bob-omb Battlefield were taken to both engines and back, and a Godot scene to Unity
 and back. Every triangle returned (the faces of a box may be cut along the other diagonal), and

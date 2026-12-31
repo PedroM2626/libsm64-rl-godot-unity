@@ -4,7 +4,7 @@ import argparse
 import numpy as np
 import torch
 
-from compare import ENGINES, SUCCESS_REWARD, algorithm, find_task, load_task, make_env, positive
+from compare import ALL_ENGINES, SUCCESS_REWARD, algorithm, find_task, load_task, make_env, positive
 
 
 def describe(trace, window):
@@ -21,8 +21,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint")
     parser.add_argument("--task", default="parkour")
-    parser.add_argument("--env", required=True)
-    parser.add_argument("--engine", choices=ENGINES, required=True)
+    parser.add_argument("--env", help="Player of Godot or Unity")
+    parser.add_argument("--engine", choices=ALL_ENGINES, required=True)
     parser.add_argument("--algorithm", choices=["ppo", "sac", "recurrent"], default="ppo")
     parser.add_argument("--window", type=positive, default=100)
     parser.add_argument("--port", type=positive, default=12100)

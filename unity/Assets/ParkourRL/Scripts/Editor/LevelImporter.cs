@@ -29,6 +29,14 @@ namespace ParkourRL
         }
 
         [Serializable]
+        private class Planet
+        {
+            public string name, shape;
+            public float[] color, center, size;
+            public float radius, major, minor, inner, opening, strength, inner_strength, falloff;
+        }
+
+        [Serializable]
         private class Marker
         {
             public string name;
@@ -40,6 +48,7 @@ namespace ParkourRL
         {
             public string name;
             public List<Piece> pieces;
+            public List<Planet> planets;
             public List<Marker> markers;
         }
 #pragma warning restore 0649
@@ -55,7 +64,7 @@ namespace ParkourRL
                 Directory.CreateDirectory(Path.GetDirectoryName(scenePath));
                 if (!EditorSceneManager.SaveScene(scene, scenePath))
                     throw new IOException("Could not save " + scenePath);
-                Debug.Log($"[LevelImporter] {level.pieces.Count} pieces written to {scenePath}");
+                Debug.Log($"[LevelImporter] {level.pieces.Count} pieces and {level.planets.Count} planets written to {scenePath}");
             }
             catch (Exception e)
             {
@@ -81,6 +90,12 @@ namespace ParkourRL
                     materials[piece.surface] = material;
                 }
                 AddPiece(surfaces, piece, material);
+            }
+            if (level.planets.Count > 0)
+            {
+                var planets = Child(root, "Planets");
+                foreach (var planet in level.planets)
+                    AddPlanet(planets, planet);
             }
             var markers = Child(root, "Markers");
             foreach (var marker in level.markers)
@@ -119,6 +134,30 @@ namespace ParkourRL
             // Levels of the original game have types that SM64SurfaceType does not name.
             terrain.FindProperty("surfaceType").intValue = piece.surface;
             terrain.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void AddPlanet(Transform parent, Planet planet)
+        {
+            var go = new GameObject(planet.name);
+            go.transform.parent = parent;
+            go.transform.position = ToUnity(planet.center, 0);
+            var shown = go.AddComponent<LevelPlanet>();
+            shown.shape = (LevelPlanet.PlanetShape)Enum.Parse(typeof(LevelPlanet.PlanetShape), planet.shape, true);
+            shown.size = new Vector3(planet.size[0], planet.size[1], planet.size[2]) / 100f;
+            shown.radius = planet.radius / 100f;
+            shown.major = planet.major / 100f;
+            shown.minor = planet.minor / 100f;
+            shown.inner = planet.inner / 100f;
+            shown.opening = planet.opening;
+            shown.strength = planet.strength;
+            shown.innerStrength = planet.inner_strength;
+            shown.falloff = planet.falloff / 100f;
+            shown.Rebuild();
+            go.GetComponent<MeshRenderer>().sharedMaterial = new Material(Shader.Find("Standard"))
+            {
+                name = planet.name,
+                color = new Color(planet.color[0], planet.color[1], planet.color[2]),
+            };
         }
 
         private static Mesh MeshOf(Piece piece)

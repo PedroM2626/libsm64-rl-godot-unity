@@ -9,7 +9,7 @@ using UnityEngine;
 namespace ParkourRL
 {
     /// <summary>
-    /// Writes the static surfaces of a scene and the places of its objects, in libsm64
+    /// Writes the static surfaces and planets of a scene and the places of its objects, in libsm64
     /// coordinates. export_level.gd does the same for Godot. comparison/export_level.py runs
     /// both and turns the result into a task file:
     ///   Unity.exe -batchmode -nographics -quit -projectPath unity
@@ -33,11 +33,20 @@ namespace ParkourRL
         }
 
         [Serializable]
+        private class Planet
+        {
+            public string path, shape;
+            public float[] center, axes, size;
+            public float radius, major, minor, inner, opening, strength, inner_strength, falloff;
+        }
+
+        [Serializable]
         private class Level
         {
             public string engine = "unity", scene;
             public List<Surfaces> objects = new List<Surfaces>();
             public List<Node> nodes = new List<Node>();
+            public List<Planet> planets = new List<Planet>();
             public List<string> warnings = new List<string>();
         }
 
@@ -84,13 +93,16 @@ namespace ParkourRL
             }
             foreach (var terrain in UnityEngine.Object.FindObjectsOfType<SM64StaticTerrain>())
                 AddSurfaces(level, terrain);
+            foreach (var planet in UnityEngine.Object.FindObjectsOfType<LevelPlanet>())
+                level.planets.Add(Describe(planet));
             foreach (var moving in UnityEngine.Object.FindObjectsOfType<SM64DynamicTerrain>())
                 level.warnings.Add(PathOf(moving.transform) + " moves in the game and was left out");
             // Unity does not promise an order.
             level.nodes.Sort((a, b) => string.CompareOrdinal(a.path, b.path));
             level.objects.Sort((a, b) => string.CompareOrdinal(a.path, b.path));
+            level.planets.Sort((a, b) => string.CompareOrdinal(a.path, b.path));
             File.WriteAllText(path, JsonUtility.ToJson(level));
-            Debug.Log($"[LevelExporter] {level.objects.Count} objects written to {path}");
+            Debug.Log($"[LevelExporter] {level.objects.Count} objects and {level.planets.Count} planets written to {path}");
         }
 
         private static void AddSurfaces(Level level, SM64StaticTerrain terrain)
@@ -128,6 +140,34 @@ namespace ParkourRL
                 terrain = (int)terrain.TerrainType,
                 triangles = triangles,
             });
+        }
+
+        private static Planet Describe(LevelPlanet planet)
+        {
+            Vector3 center = ToSm64(planet.transform.position);
+            // Where the axes of libsm64 end up, to see how the planet is turned and scaled.
+            var axes = new List<float>();
+            foreach (var axis in new[] { Vector3.left, Vector3.up, Vector3.forward })
+            {
+                Vector3 turned = planet.transform.TransformVector(axis);
+                axes.AddRange(new[] { -turned.x, turned.y, turned.z });
+            }
+            return new Planet
+            {
+                path = PathOf(planet.transform),
+                shape = planet.shape.ToString().ToLowerInvariant(),
+                center = new[] { center.x, center.y, center.z },
+                axes = axes.ToArray(),
+                size = new[] { planet.size.x * 100f, planet.size.y * 100f, planet.size.z * 100f },
+                radius = planet.radius * 100f,
+                major = planet.major * 100f,
+                minor = planet.minor * 100f,
+                inner = planet.inner * 100f,
+                opening = planet.opening,
+                strength = planet.strength,
+                inner_strength = planet.innerStrength,
+                falloff = planet.falloff * 100f,
+            };
         }
 
         // Unity mirrors libsm64's x axis.

@@ -1,5 +1,5 @@
 extends SceneTree
-## Writes the static surfaces of a scene and the places of its nodes, in libsm64 coordinates.
+## Writes the static surfaces and planets of a scene and the places of its nodes, in libsm64 coordinates.
 ## LevelExporter.cs does the same for Unity. comparison/export_level.py runs both and turns
 ## the result into a task file:
 ##
@@ -13,6 +13,7 @@ const MOVING_GROUP := &"libsm64_surface_objects"
 
 var _objects := []
 var _nodes := []
+var _planets := []
 var _warnings := []
 
 
@@ -34,7 +35,7 @@ func _initialize() -> void:
 		_fail("Could not write " + args[1])
 		return
 	out.store_string(JSON.stringify({"engine": "godot", "scene": args[0], "objects": _objects,
-			"nodes": _nodes, "warnings": _warnings}, "", true, true))
+			"nodes": _nodes, "planets": _planets, "warnings": _warnings}, "", true, true))
 	out.close()
 	quit()
 
@@ -55,6 +56,8 @@ func _visit(node: Node, root: Node, parent: Transform3D) -> void:
 			_warnings.append("%s moves in the game and was left out" % path)
 		if node.is_in_group(STATIC_GROUP):
 			_add_surfaces(node, path, place)
+		if node.has_method(&"planet_data"):
+			_add_planet(node, path, place)
 	for child in node.get_children():
 		_visit(child, root, place)
 
@@ -80,6 +83,18 @@ func _add_surfaces(node: Node3D, path: String, place: Transform3D) -> void:
 		"force": properties.force if properties else 0,
 		"triangles": triangles,
 	})
+
+
+func _add_planet(node: Node3D, path: String, place: Transform3D) -> void:
+	var planet: Dictionary = node.planet_data()
+	planet["path"] = path
+	planet["center"] = _to_sm64(place.origin)
+	# Where the axes of libsm64 end up, to see how the planet is turned and scaled.
+	planet["axes"] = []
+	for axis in [Vector3(0.0, 0.0, 1.0), Vector3(0.0, 1.0, 0.0), Vector3(-1.0, 0.0, 0.0)]:
+		var turned: Vector3 = place.basis * axis
+		planet["axes"].append_array([turned.z, turned.y, -turned.x])
+	_planets.append(planet)
 
 
 func _to_sm64(point: Vector3) -> Array:

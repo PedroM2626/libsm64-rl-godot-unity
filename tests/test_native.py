@@ -75,3 +75,30 @@ def test_bad_use_is_reported(env):
     env.reset()
     with pytest.raises(ValueError):
         env.step(np.zeros((1, 5)))
+
+
+def test_only_native_needs_no_player():
+    compare = pytest.importorskip("compare")
+    assert compare.player_of("native", None) == library_path()
+    with pytest.raises(ValueError, match="godot"):
+        compare.player_of("godot", None)
+    with pytest.raises(SystemExit):
+        compare.main(["train", "--engine", "godot"])
+
+
+@needs_build
+def test_training_does_not_depend_on_the_processes(tmp_path):
+    compare = pytest.importorskip("compare")
+    results = []
+    for processes in ("1", "2"):
+        out = tmp_path / processes
+        compare.main(["train", "--engine", "native", "--timesteps", "4096", "--processes", processes,
+                      "--episodes-per-env", "1", "--out", str(out)])
+        summary = json.loads((out / "parkour/native_seed0.json").read_text(encoding="utf-8"))
+        assert summary["engine"] == "native" and summary["timesteps"] == 4096
+        results.append((summary["deterministic"], summary["stochastic"], (out / "parkour/native_seed0.csv").read_text()))
+    assert results[0] == results[1]
+    compare.main(["eval", str(tmp_path / "1/parkour/native_seed0.zip"), "--engine", "native",
+                  "--episodes-per-env", "1", "--output", str(tmp_path / "again.json")])
+    again = json.loads((tmp_path / "again.json").read_text(encoding="utf-8"))
+    assert again["deterministic"] == results[0][0]

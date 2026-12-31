@@ -1,3 +1,4 @@
+@tool # For the planets that level_tools/level_planet.gd shows in the editor.
 extends RefCounted
 ## One task of the engine comparison, read from comparison/tasks/*.json.
 ## Everything here is in libsm64 coordinates and units (100 units are 1 m).

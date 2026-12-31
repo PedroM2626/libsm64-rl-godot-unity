@@ -1,11 +1,12 @@
-# Native engine (prototype)
+# Native engine
 
 The comparison task without a game engine: a small Rust library that steps the Marios
 straight through libsm64, inside the Python process. There is no window, network or clock.
 It reads the same task files as Godot and Unity, and the physics is still libsm64's.
 
-**Status.** The four tasks work: Parkour, Galaxy, Shapes and Bob. The engine is not connected to
-`compare.py train` or to the campaign yet, so no policy has been trained with it.
+**Status.** The four tasks work: Parkour, Galaxy, Shapes and Bob. `compare.py`, `suite.py` and
+`transfer.py` can train and evaluate with it. The [campaign](../EXPERIMENTS.md#full-campaign) still
+compares only Godot and Unity.
 
 ## Build
 
@@ -24,6 +25,47 @@ Mario's mesh of about 750 triangles on every tick. `build_sm64.py` compiles a co
 the mesh when nobody asks for it. It uses the Zig C compiler, or the one in `CC`, and leaves
 the libraries of Godot and Unity alone. Without it, the engine uses the Godot project's libsm64.
 Only Windows has been tested.
+
+## Train
+
+`--engine native` needs no player:
+
+```powershell
+python comparison/compare.py train --task parkour --engine native --seed 0 --timesteps 3000000 --out comparison/results/native
+python comparison/suite.py --engines native --tasks parkour --seeds 0 1 2 3 4 --out comparison/results/native/train
+# The policies in the other engines
+python comparison/transfer.py comparison/results/native/train/ppo-baseline-p1 comparison/results/native/transfer --tasks parkour --godot $g --unity $u
+```
+
+`transfer.py --native` does the opposite: it plays policies of the other engines here.
+
+Five seeds of Parkour, 3 million steps each, on 31 December 2026. Each model played 200
+deterministic and 200 sampled episodes per engine:
+
+| Evaluated in | Deterministic | Sampled | 95% interval |
+|---|---:|---:|---|
+| Native | 60% | 61.3% | 29.1–86.2% |
+| Godot | 60% | 63.5% | 30.1–86.5% |
+| Unity | 60% | 63.5% | 30.1–86.5% |
+
+Three seeds always reach the goal without sampling, and they do so in the three engines. Seed 1
+never does, sampled or not. The interval is as wide as that of the [Unity runs](../RESULTS.md#does-the-policy-transfer),
+so this does not show that one engine teaches better than another.
+
+Training speed of PPO in Parkour, with the policy updates and without startup and evaluation, on
+an i9-14900HX pinned to CPUs 0–15. The native column is one run of 163,840 steps per row. The
+others are from the [results](../RESULTS.md#physics-and-speed):
+
+| Processes | Godot steps/s | Unity steps/s | Native steps/s |
+|---:|---:|---:|---:|
+| 1 | 2,301 | 3,009 | 7,962 |
+| 2 | 2,873 | 3,343 | 6,870 |
+| 4 | 2,783 | 3,397 | 6,561 |
+| 8 | 2,625 | 2,778 | 5,873 |
+
+Use one process: PPO itself takes a large part of the time, and more processes only add
+communication. The best of each engine makes the native one 2.3 times as fast as Unity and 2.8 times as
+fast as Godot. The number of processes does not change what is learned.
 
 ## Is it the same environment?
 
@@ -69,8 +111,8 @@ Two things account for most of it. The mesh is skipped, and each Mario's copy of
 is loaded only during his own tick: libsm64 searches every loaded surface, so the copies of
 the other seven would slow him down.
 
-These are preliminary. Training gains less, because PPO's own update takes the same time
-with any engine. That has not been measured.
+These are preliminary. [Training](#train) gains less, because PPO's own update takes the same time
+with any engine.
 
 ## Limits
 

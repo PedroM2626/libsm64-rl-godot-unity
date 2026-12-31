@@ -77,7 +77,7 @@ def test_report(tmp_path, capsys):
     directory = tmp_path / "parkour"
     directory.mkdir()
     result = {"success_rate": 0.5, "progress": 0.7, "mean_length": 100.0, "mean_return": 3.0}
-    for engine in compare.ENGINES:
+    for engine in compare.ALL_ENGINES:
         name = f"{engine}_seed0"
         (directory / f"{name}.json").write_text(json.dumps(
             {"engine": engine, "seed": 0, "timesteps": 100_000, "train_seconds": 60,

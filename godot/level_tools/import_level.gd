@@ -6,6 +6,7 @@ extends SceneTree
 
 const PropertiesComponent = preload("res://addons/libsm64_godot/components/libsm64_surface_properties_component.gd")
 const SurfacesHandler = preload("res://addons/libsm64_godot/handlers/libsm64_static_surfaces_handler.gd")
+const PLANET_SCRIPT := "res://level_tools/level_planet.gd"
 const STATIC_GROUP := &"libsm64_static_surfaces"
 
 var _root: Node3D
@@ -33,6 +34,16 @@ func _initialize() -> void:
 	_add(_root, surfaces, "Surfaces")
 	for piece in data["pieces"]:
 		_add_piece(surfaces, piece)
+	if data["planets"]:
+		# Loaded only here, because players exported before planets do not have it.
+		var script = load(PLANET_SCRIPT)
+		if not script:
+			_fail("This player was exported without %s. Use the editor or export it again" % PLANET_SCRIPT)
+			return
+		var planets := Node3D.new()
+		_add(_root, planets, "Planets")
+		for planet in data["planets"]:
+			_add_planet(planets, planet, script)
 	var markers := Node3D.new()
 	_add(_root, markers, "Markers")
 	for marker in data["markers"]:
@@ -87,6 +98,21 @@ func _add_piece(parent: Node, piece: Dictionary) -> void:
 		var component := PropertiesComponent.new()
 		component.surface_properties = _properties[surface]
 		_add(node, component, "SurfaceProperties")
+
+
+func _add_planet(parent: Node, planet: Dictionary, script: Script) -> void:
+	var node := MeshInstance3D.new()
+	node.set_script(script)
+	node.position = _to_godot(planet["center"])
+	node.shape = script.SHAPES.find(planet["shape"])
+	node.color = Color(planet["color"][0], planet["color"][1], planet["color"][2])
+	node.size = Vector3(planet["size"][2], planet["size"][1], planet["size"][0]) / 100.0
+	for length in ["radius", "major", "minor", "inner", "falloff"]:
+		node.set(length, planet[length] / 100.0)
+	for number in ["opening", "strength", "inner_strength"]:
+		node.set(number, planet[number])
+	node.rebuild()
+	_add(parent, node, planet["name"])
 
 
 func _mesh(vertices: Array, triangles: Array) -> ArrayMesh:

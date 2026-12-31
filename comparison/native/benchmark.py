@@ -12,13 +12,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import compare
-from native.engine import NativeBackend
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", default="parkour")
-    parser.add_argument("--engine", choices=["native", *compare.ENGINES], default="native")
+    parser.add_argument("--engine", choices=compare.ALL_ENGINES, default="native")
     parser.add_argument("--env", help="Player of Godot or Unity")
     parser.add_argument("--speedup", type=compare.positive, default=100)
     parser.add_argument("--seconds", type=float, default=5)
@@ -29,10 +28,8 @@ def main():
     if args.engine != "native" and not args.env:
         parser.error("Set --env to the player")
     compare.apply_cpu_affinity(args.cpu_affinity)
-    compare.BACKENDS["native"] = NativeBackend
-    port = compare.DEFAULT_PORTS.get(args.engine, 0) + args.port_offset
-    env = compare.make_env(args.engine, args.env or "", compare.find_task(args.task), port, 0, args.speedup) \
-        if args.engine != "native" else compare.TaskVecEnv(NativeBackend(None, compare.find_task(args.task)))
+    env = compare.make_env(args.engine, args.env, compare.find_task(args.task),
+                           compare.DEFAULT_PORTS[args.engine] + args.port_offset, 0, args.speedup)
     try:
         rng = np.random.default_rng(0)
         actions = rng.uniform(-1, 1, (512, env.num_envs, compare.ACTION_SIZE)).astype(np.float32)

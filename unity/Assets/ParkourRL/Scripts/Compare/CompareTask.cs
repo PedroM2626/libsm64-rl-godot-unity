@@ -588,7 +588,7 @@ namespace ParkourRL
         public static Vector3 Rounded(Vector3 v) => new Vector3(
             (float)Math.Floor(v.x + 0.5), (float)Math.Floor(v.y + 0.5), (float)Math.Floor(v.z + 0.5));
 
-        private static List<Vector3> PlanetMesh(int shape, Vector3 center, Vector3 size)
+        internal static List<Vector3> PlanetMesh(int shape, Vector3 center, Vector3 size)
         {
             switch (shape)
             {

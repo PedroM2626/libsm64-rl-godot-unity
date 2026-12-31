@@ -1,7 +1,8 @@
-"""Same tasks, same PPO, two engines. See comparison/README.md.
+"""Same tasks, same PPO, different engines. See comparison/README.md.
 
   python compare.py check --task parkour --godot <exe> --unity <exe>
   python compare.py train --task parkour --engine godot --env <exe> --seed 0
+  python compare.py train --task parkour --engine native
   python compare.py report --task parkour
   python compare.py export results/parkour/godot_seed0.zip policy.onnx
 """
@@ -31,6 +32,8 @@ RESULTS = HERE / "results"
 OBSERVATION_SIZE = 24
 ACTION_SIZE = 5
 ENGINES = ("godot", "unity")
+# The engine of comparison/native has no player: its library is built in the repository.
+ALL_ENGINES = (*ENGINES, "native")
 # The reward of a decision is above this only when it reaches the goal.
 SUCCESS_REWARD = 5.0
 
@@ -243,10 +246,29 @@ class ParallelBackend:
         self.workers.clear()
 
 
-BACKENDS = {"godot": GodotBackend, "unity": UnityBackend}
-DEFAULT_PORTS = {"godot": 11300, "unity": 5900}
+def native_backend(*args):
+    """comparison/native, which steps the Marios inside this process."""
+    from native.engine import NativeBackend
+
+    return NativeBackend(*args)
+
+
+def player_of(engine, exe):
+    """The file that runs the engine: only the native one has a default."""
+    if exe:
+        return pathlib.Path(exe).resolve()
+    if engine != "native":
+        raise ValueError(f"{engine} needs its player")
+    from native.engine import library_path
+
+    return library_path()
+
+
+BACKENDS = {"godot": GodotBackend, "unity": UnityBackend, "native": native_backend}
+# The native engine uses neither ports nor a clock.
+DEFAULT_PORTS = {"godot": 11300, "unity": 5900, "native": 0}
 DEFAULT_PORT_STRIDE = 8
-DEFAULT_SPEEDUPS = {"godot": 32, "unity": 20}
+DEFAULT_SPEEDUPS = {"godot": 32, "unity": 20, "native": 1}
 
 
 def parse_cpu_affinity(spec):
@@ -439,7 +461,7 @@ def evaluate(model, env, waypoints, deterministic, episodes_per_env=25):
 
 def make_env(engine, exe, task, port, seed, speedup, processes=1):
     """The Marios of the task in one engine instance, or shared by `processes` of them."""
-    exe = pathlib.Path(exe).resolve()
+    exe = player_of(engine, exe)
     if processes < 1:
         raise ValueError("processes must be positive")
     if processes == 1:
@@ -478,7 +500,7 @@ def train(args):
         sys.exit(f"Missing model: {args.resume}")
     if args.cpu_affinity is not None:
         apply_cpu_affinity(args.cpu_affinity)
-    metadata = provenance(task, args.env)
+    metadata = provenance(task, player_of(args.engine, args.env))
     speedup = args.speedup or DEFAULT_SPEEDUPS[args.engine]
     port = args.port or default_port(args.engine, args.seed)
     env = make_env(args.engine, args.env, task, port, args.seed, speedup, args.processes)
@@ -549,7 +571,7 @@ def play(args):
     try:
         model = algorithm(args.algorithm).load(args.checkpoint, device="cpu")
         set_random_seed(args.seed)
-        summary = {"provenance": provenance(task, args.env), "checkpoint": args.checkpoint.name, "engine": args.engine, "task": task.stem,
+        summary = {"provenance": provenance(task, player_of(args.engine, args.env)), "checkpoint": args.checkpoint.name, "engine": args.engine, "task": task.stem,
                    "algorithm": args.algorithm, "evaluation_seed": args.seed,
                    "deterministic": evaluate(model, env, waypoints, True, args.episodes_per_env),
                    "stochastic": evaluate(model, env, waypoints, False, args.episodes_per_env)}
@@ -703,7 +725,7 @@ def plot(summaries, directory, path, title):
     import matplotlib.pyplot as plt
 
     ink, muted, grid, axis = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-    colors = {"godot": "#257de0", "unity": "#f47230"}
+    colors = {"godot": "#257de0", "unity": "#f47230", "native": "#2f9e62"}
     plt.rcParams["font.family"] = ["Segoe UI", "DejaVu Sans"]
     figure, axes = plt.subplots(figsize=(8, 4.2), dpi=160, facecolor="white")
     total = max(s["timesteps"] for s in summaries)
@@ -711,7 +733,7 @@ def plot(summaries, directory, path, title):
     middles = (edges[:-1] + edges[1:]) / 2
     ends = {}
     measure = "success" if max(s["stochastic"]["success_rate"] for s in summaries) > 0 else "progress"
-    for engine in ENGINES:
+    for engine in ALL_ENGINES:
         runs = [s for s in summaries if s["engine"] == engine]
         if not runs:
             continue
@@ -731,16 +753,16 @@ def plot(summaries, directory, path, title):
             ends[engine] = (middles[keep][valid][-1], mean[valid][-1])
 
     # Names at the line ends, pushed apart when the lines meet.
-    offsets = {engine: 0 for engine in ends}
-    if len(ends) == 2 and abs(ends["godot"][1] - ends["unity"][1]) < 7:
-        higher = max(ends, key=lambda e: ends[e][1])
-        offsets = {e: 7 if e == higher else -7 for e in ends}
+    offsets, order = {engine: 0 for engine in ends}, sorted(ends, key=lambda e: ends[e][1])
+    if len(ends) > 1 and min(ends[b][1] - ends[a][1] for a, b in zip(order, order[1:])) < 7:
+        offsets = {e: 14 * i - 7 * (len(order) - 1) for i, e in enumerate(order)}
     for engine, (x, y) in ends.items():
         axes.plot(x, y, "o", color=colors[engine], markersize=6, markeredgecolor="white")
         axes.annotate(engine.capitalize(), (x, y), xytext=(9, offsets[engine]), va="center",
                       textcoords="offset points", color=ink, fontsize=10)
 
-    seeds = ", ".join(f"{e}: {sum(s['engine'] == e for s in summaries)}" for e in ENGINES)
+    seeds = ", ".join(f"{e}: {sum(s['engine'] == e for s in summaries)}" for e in ALL_ENGINES
+                      if any(s["engine"] == e for s in summaries))
     heading = "episodes that reach the goal" if measure == "success" else "share of the course covered"
     axes.set_title(f"{title}: {heading} in training", loc="left", color=ink, fontsize=12, pad=22)
     axes.text(0, 1.03, f"Seeds ({seeds}). Shading spans the lowest and highest values.",
@@ -783,7 +805,7 @@ def report(args):
               f"| {percent(s['stochastic']['progress'])} | {s['stochastic']['mean_length']:.0f} "
               f"| {s['timesteps'] / 1e6:.1f}M | {s['train_seconds'] / 60:.0f} min |")
     print()
-    for engine in ENGINES:
+    for engine in ALL_ENGINES:
         runs = [s for s in summaries if s["engine"] == engine]
         if runs:
             print(f"{engine}: mean success {np.mean([s['deterministic']['success_rate'] for s in runs]):.1%} "
@@ -827,8 +849,8 @@ def main(argv=None):
 
     sub = commands.add_parser("train", help="Train and evaluate one engine")
     sub.add_argument("--task", default="parkour")
-    sub.add_argument("--engine", required=True, choices=ENGINES)
-    sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
+    sub.add_argument("--engine", required=True, choices=ALL_ENGINES)
+    sub.add_argument("--env", help="Exported Godot binary or Unity player (not needed for native)")
     sub.add_argument("--seed", type=int, default=0)
     sub.add_argument("--resume", type=pathlib.Path, help="Continue training this model")
     sub.add_argument("--timesteps", type=positive, default=1_000_000)
@@ -849,8 +871,8 @@ def main(argv=None):
     sub = commands.add_parser("eval", help="Evaluate a model, also in the other engine")
     sub.add_argument("checkpoint", type=pathlib.Path)
     sub.add_argument("--task", default="parkour")
-    sub.add_argument("--engine", required=True, choices=ENGINES)
-    sub.add_argument("--env", required=True, help="Exported Godot binary or Unity player")
+    sub.add_argument("--engine", required=True, choices=ALL_ENGINES)
+    sub.add_argument("--env", help="Exported Godot binary or Unity player (not needed for native)")
     sub.add_argument("--port", type=positive, default=None)
     sub.add_argument("--speedup", type=positive, default=None)
     sub.add_argument("--algorithm", choices=("ppo", "sac", "recurrent"), default="ppo")
@@ -873,6 +895,8 @@ def main(argv=None):
     sub.set_defaults(run=export)
 
     args = parser.parse_args(argv)
+    if getattr(args, "engine", "native") != "native" and not args.env:
+        parser.error(f"--env is required for {args.engine}")
     if getattr(args, "seed", 0) < 0:
         parser.error("--seed must be nonnegative")
     if getattr(args, "port", None) and args.port + getattr(args, "processes", 1) - 1 > 65535:

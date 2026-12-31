@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-from compare import ENGINES, RESULTS, atomic_json, find_task, load_task, positive
+from compare import ALL_ENGINES, ENGINES, RESULTS, atomic_json, find_task, load_task, player_of, positive
 
 
 def interval(values):
@@ -91,11 +91,13 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
         return final
     atomic_json(manifest, config)
     cmd = [sys.executable, str(Path(__file__).with_name("compare.py")), "train",
-           "--task", str(task), "--env", getattr(args, engine), "--engine", engine,
+           "--task", str(task), "--engine", engine,
            "--algorithm", algo, "--seed", str(seed), "--processes", str(count),
            "--timesteps", str(budget), "--total", "--out", str(folder),
            "--checkpoint-interval", str(args.checkpoint_interval),
            "--episodes-per-env", str(args.episodes_per_env)]
+    if getattr(args, engine):
+        cmd.extend(["--env", getattr(args, engine)])
     if args.speedup:
         cmd.extend(["--speedup", str(args.speedup)])
     if args.pause_file:
@@ -117,14 +119,19 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
         time.sleep(5)
 
 
+def player_exists(engine, exe):
+    return (bool(exe) or engine == "native") and player_of(engine, exe).is_file()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=RESULTS / "suite")
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--tasks", nargs="+", default=["parkour"])
-    parser.add_argument("--engines", choices=ENGINES, nargs="+", default=ENGINES)
+    parser.add_argument("--engines", choices=ALL_ENGINES, nargs="+", default=ENGINES)
     for engine in ENGINES:
         parser.add_argument("--" + engine)
+    parser.add_argument("--native", help="Library of the native engine (default: the one built in the repository)")
     parser.add_argument("--seeds", nargs="+", type=int, default=list(range(5)))
     parser.add_argument("--processes", nargs="+", type=positive, default=[1])
     parser.add_argument("--algorithms", nargs="+", choices=["ppo", "sac", "recurrent"], default=["ppo"])
@@ -147,8 +154,8 @@ def main():
     if args.retries < 0 or min(args.seeds) < 0:
         parser.error("Seeds and retries must be nonnegative")
     for engine in args.engines:
-        if not getattr(args, engine) or not Path(getattr(args, engine)).is_file():
-            parser.error(f"Set --{engine} to the player executable")
+        if not player_exists(engine, getattr(args, engine)):
+            parser.error("Build comparison/native first" if engine == "native" else f"Set --{engine} to the player executable")
     tasks = [find_task(t) for t in args.tasks]
     for task in tasks:
         if any(load_task(task)["agents"] % n for n in args.processes):

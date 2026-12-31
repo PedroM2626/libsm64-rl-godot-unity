@@ -3,8 +3,8 @@
   python comparison/import_scene.py unity --exe <Unity.exe> --task parkour
   python comparison/import_scene.py godot --exe <godot> --task comparison/tasks/local/bob.json
 
-The scene has the static surfaces, cut into pieces that can be moved on their own, and markers
-for the start and the waypoints. After editing it, export_level.py makes a task of it again.
+The scene has the static surfaces, cut into pieces that can be moved on their own, the planets,
+and markers for the start and the waypoints. After editing it, export_level.py makes a task of it again.
 Close the Unity Editor first.
 """
 import argparse
@@ -17,10 +17,13 @@ import tempfile
 
 import numpy as np
 
-from export_level import ROOT, run_engine
+from export_level import MIXED, ROOT, SHAPES, run_engine
 
 # git ignores these, because levels of the original game must not be shared.
 FOLDERS = {"godot": "res://local_levels", "unity": "Assets/LocalLevels"}
+# What a planet has where the task says nothing, in libsm64 units.
+PLANET = {"shape": "sphere", "radius": 600, "size": [600, 600, 600], "major": 500, "minor": 200, "inner": 450,
+          "opening": 40, "strength": 1.0, "falloff": 0}
 SUFFIXES = {"godot": ".tscn", "unity": ".unity"}
 
 
@@ -98,16 +101,28 @@ def pieces_of(task):
     return pieces
 
 
+def planets_of(task):
+    """The planets of the task with every number that a shape can have, used or not."""
+    planets = []
+    for number, planet in enumerate(task.get("planets") or []):
+        full = {**PLANET, "inner_strength": planet.get("strength", 1.0), **planet}
+        if full["shape"] not in SHAPES:
+            raise ValueError(f"Unknown planet shape {full['shape']}")
+        full["name"] = f"Planet_{number:03}"
+        full["color"] = [round(c, 3) for c in colorsys.hsv_to_rgb((0.08 + 0.23 * number) % 1, 0.55, 0.75)]
+        planets.append(full)
+    return planets
+
+
 def make_scene(task):
     """What import_level.gd and LevelImporter.cs build, and a list of warnings."""
-    pieces = pieces_of(task)
-    if not pieces:
-        raise ValueError("The task has no static surfaces. Planets cannot be turned into a scene: "
-                         "the engines build them, and their gravity, when the task starts")
-    warnings = ["the planets were left out"] if task.get("planets") else []
+    pieces, planets = pieces_of(task), planets_of(task)
+    if not pieces and not planets:
+        raise ValueError("The task has neither static surfaces nor planets")
+    warnings = [MIXED] if pieces and planets else []
     markers = [{"name": "Spawn", "p": task["spawn"]}]
     markers += [{"name": f"Waypoint_{i:03}", "p": w["p"]} for i, w in enumerate(task["waypoints"])]
-    return {"name": "Level", "pieces": pieces, "markers": markers}, warnings
+    return {"name": "Level", "pieces": pieces, "planets": planets, "markers": markers}, warnings
 
 
 def main():
@@ -152,7 +167,8 @@ def main():
     if path.resolve().parent == tasks / "local" and args.scene:
         print("Warning: this task is in tasks/local. If it comes from the original game, do not commit the scene")
     boxes = sum(piece["box"] for piece in level["pieces"])
-    print(f"{scene}: {boxes} boxes, {len(level['pieces']) - boxes} meshes, {len(level['markers']) - 1} waypoints")
+    print(f"{scene}: {boxes} boxes, {len(level['pieces']) - boxes} meshes, "
+          f"{len(level['planets'])} planets, {len(level['markers']) - 1} waypoints")
 
 
 if __name__ == "__main__":
