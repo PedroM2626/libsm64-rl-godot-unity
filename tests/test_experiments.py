@@ -177,3 +177,27 @@ def test_default_ports_do_not_collide_for_adjacent_seeds():
             assert all(ports.isdisjoint(other) for other in used)
             assert base + 7 < compare.DEFAULT_PORTS[engine] + 50
             used.append(ports)
+
+
+def test_fast_campaign_gives_simultaneous_jobs_separate_ports(monkeypatch, tmp_path):
+    import campaign_fast
+
+    started = []
+
+    def fake_run(cmd):
+        started.append((cmd[cmd.index("--engines") + 1], int(cmd[cmd.index("--port") + 1]),
+                        int(cmd[cmd.index("--processes") + 1])))
+        return type("Result", (), {"returncode": 0})
+
+    monkeypatch.setattr(campaign_fast.subprocess, "run", fake_run)
+    total = 0
+    for name, jobs, workers, _ in campaign_fast.campaign_phases(3):
+        started.clear()
+        assert campaign_fast.run_parallel_phase(name, jobs, workers, [], tmp_path, 100, None, tmp_path / "PAUSE")
+        assert len(started) == len(jobs)
+        total += len(jobs)
+        for engine in compare.ENGINES:
+            ports = [port + k for e, port, count in started if e == engine for k in range(count)]
+            assert len(ports) == len(set(ports))
+            assert max(ports) < compare.DEFAULT_PORTS[engine] + 50
+    assert total == 36

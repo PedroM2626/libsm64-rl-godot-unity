@@ -33,7 +33,8 @@ ports or write into the same run concurrently. Each engine needs its own copy of
 By default a training run uses the engine's base port (Godot 11300, Unity 5900) plus eight
 times the seed, and one port per process from there. Different seeds of one engine can
 therefore train at the same time with up to eight processes each. Two runs with the same
-engine and seed share ports, so give one of them another `--port`. Evaluations always start
+engine and seed share ports, so give one of them another `--port`. `campaign_fast.py` does
+this by itself for the jobs of each phase. Evaluations always start
 at the base port plus 80, so run them one at a time per engine or set `--port`.
 
 `--cpu-affinity` pins the trainer and its players to the given logical CPUs, as a hex mask
