@@ -46,6 +46,33 @@ def test_checkpoint_resume(monkeypatch, tmp_path):
     assert len(log.read_text().splitlines()) == 97
 
 
+def test_recipe_changes_only_what_ppo_sees(monkeypatch, tmp_path):
+    seen = []
+
+    class Recorder(compare.PPO):
+        def train(self):
+            super().train()
+            seen.append((self.rollout_buffer.rewards.copy(), self.ent_coef,
+                         self.policy.optimizer.param_groups[0]["lr"]))
+
+    monkeypatch.setattr(compare, "make_env", lambda *args: compare.TaskVecEnv(TinyBackend()))
+    monkeypatch.setattr(compare, "PPO_SETTINGS", dict(n_steps=4, batch_size=32, n_epochs=1, learning_rate=0.001, ent_coef=0.01))
+    monkeypatch.setattr(compare, "provenance", lambda *args: {})
+    monkeypatch.setattr(compare, "algorithm", lambda name: Recorder)
+    monkeypatch.setitem(compare.RECIPES, "scaled", dict(anneal=True, reward_scale=0.5, step_reward=-2.0))
+    cmd = ["train", "--engine", "native", "--recipe", "scaled", "--out", str(tmp_path),
+           "--timesteps", "64", "--episodes-per-env", "1"]
+    compare.main(cmd)
+    assert all((rewards == 4.0).all() for rewards, _, _ in seen)
+    assert [entropy for _, entropy, _ in seen] == pytest.approx([0.01, 0.005])
+    assert [rate for _, _, rate in seen] == pytest.approx([0.0005, 0.0])
+    data = json.loads((tmp_path / "parkour/native_seed0.json").read_text())
+    assert data["recipe"] == "scaled" and data["stochastic"]["mean_return"] == 10.0
+    assert {row.split(",")[1] for row in (tmp_path / "parkour/native_seed0.csv").read_text().splitlines()[1:]} == {"10.0"}
+    with pytest.raises(SystemExit):
+        compare.main(cmd + ["--algorithm", "sac"])
+
+
 @pytest.mark.parametrize("value", ["0", "-1"])
 def test_invalid_process_count(value):
     with pytest.raises(SystemExit) as exc:

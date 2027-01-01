@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-from compare import ALL_ENGINES, ENGINES, RESULTS, atomic_json, find_task, load_task, player_of, positive
+from compare import ALL_ENGINES, ENGINES, RECIPES, RESULTS, atomic_json, find_task, load_task, player_of, positive
 
 
 def interval(values):
@@ -74,7 +74,7 @@ def phases(task, strategy, seed, folder, budget):
     return [*schedule, (task, budget)]
 
 
-def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
+def run_stage(args, folder, task, budget, engine, algo, count, seed, previous, recipe="original"):
     directory = folder / task.stem
     name = f"{engine}_seed{seed}"
     final, result, log = [directory / f"{name}.{ext}" for ext in ("zip", "json", "csv")]
@@ -82,6 +82,8 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
     config = dict(task_sha256=hashlib.sha256(task.read_bytes()).hexdigest(), algorithm=algo,
                   processes=count, seed=seed, speedup=args.speedup, episodes=args.episodes_per_env,
                   budget=budget)
+    if recipe != "original":
+        config["recipe"] = recipe
     manifest = directory / "configs" / result.name
     if manifest.exists() and json.loads(manifest.read_text()) != config:
         sys.exit(f"Experiment settings changed for {manifest}. Choose a fresh --out.")
@@ -96,6 +98,8 @@ def run_stage(args, folder, task, budget, engine, algo, count, seed, previous):
            "--timesteps", str(budget), "--total", "--out", str(folder),
            "--checkpoint-interval", str(args.checkpoint_interval),
            "--episodes-per-env", str(args.episodes_per_env)]
+    if recipe != "original":
+        cmd.extend(["--recipe", recipe])
     if getattr(args, engine):
         cmd.extend(["--env", getattr(args, engine)])
     if args.speedup:
@@ -137,6 +141,8 @@ def main():
     parser.add_argument("--algorithms", nargs="+", choices=["ppo", "sac", "recurrent"], default=["ppo"])
     parser.add_argument("--strategies", nargs="+", choices=["baseline", "curriculum", "randomized"],
                         default=["baseline"])
+    parser.add_argument("--recipes", nargs="+", choices=RECIPES, default=["original"],
+                        help="Changes to how PPO learns (see compare.py)")
     parser.add_argument("--timesteps", type=positive)
     parser.add_argument("--speedup", type=positive)
     parser.add_argument("--checkpoint-interval", type=positive, default=100000)
@@ -151,6 +157,8 @@ def main():
     if args.report_only:
         report(args.out, dest)
         return
+    if set(args.recipes) != {"original"} and args.algorithms != ["ppo"]:
+        parser.error("--recipes are for PPO")
     if args.retries < 0 or min(args.seeds) < 0:
         parser.error("Seeds and retries must be nonnegative")
     for engine in args.engines:
@@ -160,15 +168,15 @@ def main():
     for task in tasks:
         if any(load_task(task)["agents"] % n for n in args.processes):
             parser.error(f"Process counts must divide the number of agents in {task}")
-    grid = itertools.product(tasks, args.algorithms, args.strategies, args.processes, args.seeds, args.engines)
-    for task, algo, strategy, count, seed, engine in grid:
-        folder = args.out / f"{algo}-{strategy}-p{count}"
+    grid = itertools.product(tasks, args.algorithms, args.strategies, args.processes, args.recipes, args.seeds, args.engines)
+    for task, algo, strategy, count, recipe, seed, engine in grid:
+        folder = args.out / (f"{algo}-{strategy}-p{count}" + ("" if recipe == "original" else f"-{recipe}"))
         budget = args.timesteps or {"galaxy": 1000000, "bob": 6000000}.get(task.stem, 3000000)
         if strategy != "baseline" and budget < 8192:
             parser.error("Use at least 8192 steps for staged training")
         previous = None
         for variant, target in phases(task, strategy, seed, folder, budget):
-            previous = run_stage(args, folder, variant, target, engine, algo, count, seed, previous)
+            previous = run_stage(args, folder, variant, target, engine, algo, count, seed, previous, recipe)
             report(args.out, dest)
 
 

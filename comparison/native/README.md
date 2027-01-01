@@ -39,6 +39,9 @@ python comparison/transfer.py comparison/results/native/train/ppo-baseline-p1 co
 
 `transfer.py --native` does the opposite: it plays policies of the other engines here.
 
+For Parkour add `--recipe hurry` (`--recipes hurry` in `suite.py`). It makes training
+[more reliable](../RESULTS.md#parkour-recipes). The five seeds below are of the original settings.
+
 Five seeds of Parkour, 3 million steps each, on 31 December 2026. Each model played 200
 deterministic and 200 sampled episodes per engine:
 

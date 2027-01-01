@@ -99,6 +99,41 @@ deterministic success in brackets.
 - Training PPO with 1, 2, 4 or 8 processes produced identical weights in each engine. Those
   runs are one result, not four, and the per-seed values list them once.
 
+## Parkour recipes
+
+Some Parkour runs never learn the course. They stop at waypoint 7 of 10 and wait for the time
+limit, which costs nothing. Others only succeed with sampled actions. On 31 December 2026 five
+changes to PPO (`RECIPES` in `compare.py`) were tried in the [native engine](native/README.md), with
+3 million steps per run. Only what PPO sees in training changes. The task and the evaluation do not.
+
+Screening, seeds 0–4, 200 episodes per mode and seed:
+
+| Recipe | Change | Sampled | Worst seed, sampled | Seeds with 100% deterministic |
+|---|---|---:|---:|---:|
+| `original` | None | 61.3% | 0% | 3 of 5 |
+| `hurry` | −0.05 reward per decision | 90.9% | 87.5% | 5 of 5 |
+| `scaled` | Rewards × 0.05 | 74.3% | 0% | 4 of 5 |
+| `scaled-annealed` | `scaled` and `annealed` together | 65.4% | 0% | 3 of 5 |
+| `long-rollouts` | Rollouts and batches of 1,024 | 45.5% | 0% | 4 of 5 |
+| `annealed` | Learning rate and entropy bonus fall to zero | 43.4% | 1% | 3 of 5 |
+
+The best recipe was then trained again next to the original with ten new seeds (10–19), so that the
+choice does not inflate its result:
+
+| Recipe | Sampled | 95% interval | Worst seed, sampled | Seeds with 100% deterministic |
+|---|---:|---|---:|---:|
+| `original` | 73.6% | 61.3–83.0% | 27.5% | 8 of 10 |
+| `hurry` | 83.8% | 79.6–88.3% | 75.0% | 10 of 10 |
+
+- `hurry` solved the course without sampling in all 15 seeds, against 11 of 15 for the original.
+- The gain with new seeds is smaller than in the screening, and not conclusive: 10 points
+  of sampled success, with a 95% interval from 0 to 23 (permutation test, p = 0.12).
+- None of the ten new original seeds got stuck completely, so that failure is rarer than the
+  first five seeds suggested.
+- The ten new `hurry` policies play as well in the players: 84.1% sampled and 100% deterministic in
+  both Godot and Unity.
+- `hurry` was only tried in Parkour and only trained in the native engine.
+
 ## Why matching physics can still give different outcomes
 
 The Galaxy seed 0 policy trained in Godot reached the goal in three of eight Godot

@@ -23,6 +23,7 @@ from metrics import Monitor, provenance
 from gymnasium import spaces
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.utils import get_linear_fn
 from stable_baselines3.common.vec_env.base_vec_env import VecEnv
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -62,6 +63,21 @@ PPO_SETTINGS = dict(
     ent_coef=0.005,
     policy_kwargs=dict(net_arch=[64, 64]),
 )
+
+# Changes to how PPO learns, for --recipe. The task, its physics and the evaluation stay the same.
+#   ppo           settings that replace those above
+#   anneal        lower the learning rate and the entropy bonus to zero along the training
+#   reward_scale  multiplies the rewards that PPO sees (returns of the tasks are near 100)
+#   step_reward   added to the reward of every decision that PPO sees, before the scale
+# The training log and the results always have the rewards of the task.
+RECIPES = {
+    "original": {},
+    "scaled": dict(reward_scale=0.05),
+    "annealed": dict(anneal=True),
+    "hurry": dict(step_reward=-0.05),
+    "long-rollouts": dict(ppo=dict(n_steps=1024, batch_size=1024)),
+    "scaled-annealed": dict(reward_scale=0.05, anneal=True),
+}
 
 
 class GodotBackend:
@@ -398,8 +414,9 @@ def prepare_log(path, step):
 
 
 class EpisodeLog(BaseCallback):
-    def __init__(self, path, waypoints, checkpoint, interval, pause_file=None):
+    def __init__(self, path, waypoints, checkpoint, interval, pause_file=None, recipe=None):
         super().__init__()
+        self.recipe = recipe or {}
         self.path = path
         self.waypoints = waypoints
         self.checkpoint = checkpoint
@@ -416,6 +433,8 @@ class EpisodeLog(BaseCallback):
         self.episodes = Episodes(self.training_env.num_envs, self.waypoints)
 
     def _on_rollout_start(self):
+        if self.recipe.get("anneal"):
+            self.model.ent_coef = PPO_SETTINGS["ent_coef"] * self.model._current_progress_remaining
         due = self.model.num_timesteps - self.last >= self.interval
         pause = self.pause_file and self.pause_file.exists()
         if due or pause:
@@ -430,6 +449,11 @@ class EpisodeLog(BaseCallback):
         for value, length, success, share in finished.values():
             self.writer.writerow([self.num_timesteps, round(value, 3), length, int(success),
                                   round(share, 4)])
+        # SB3 stores this same array after the callback, so the log keeps the task's rewards.
+        if "step_reward" in self.recipe:
+            self.locals["rewards"] += self.recipe["step_reward"]
+        if "reward_scale" in self.recipe:
+            self.locals["rewards"] *= self.recipe["reward_scale"]
         return True
 
     def _on_training_end(self):
@@ -484,6 +508,7 @@ def train(args):
 
     torch.set_num_threads(1)
     task = find_task(args.task)
+    recipe = RECIPES[args.recipe]
     waypoints = len(load_task(task)["waypoints"])
     out = (args.out or RESULTS) / task.stem
     out.mkdir(parents=True, exist_ok=True)
@@ -504,7 +529,7 @@ def train(args):
     speedup = args.speedup or DEFAULT_SPEEDUPS[args.engine]
     port = args.port or default_port(args.engine, args.seed)
     env = make_env(args.engine, args.env, task, port, args.seed, speedup, args.processes)
-    callback = EpisodeLog(log, waypoints, checkpoint, args.checkpoint_interval, args.pause_file)
+    callback = EpisodeLog(log, waypoints, checkpoint, args.checkpoint_interval, args.pause_file, recipe)
     try:
         cls = algorithm(args.algorithm)
         if args.resume:
@@ -515,6 +540,9 @@ def train(args):
             policy = "MlpLstmPolicy" if args.algorithm == "recurrent" else "MlpPolicy"
             settings = PPO_SETTINGS if args.algorithm != "sac" else dict(buffer_size=100_000,
                         learning_starts=1024, policy_kwargs=dict(net_arch=[64, 64]))
+            settings = {**settings, **recipe.get("ppo", {})}
+            if recipe.get("anneal"):
+                settings["learning_rate"] = get_linear_fn(settings["learning_rate"], 0.0, 1.0)
             model = cls(policy, env, seed=args.seed, device="cpu", verbose=0, **settings)
         initial = model.num_timesteps
         if args.resume:
@@ -532,7 +560,7 @@ def train(args):
         save_model(model, final)
         summary = {
             "task": task.stem, "engine": args.engine, "seed": args.seed, "algorithm": args.algorithm,
-            "timesteps": int(model.num_timesteps), "initial_steps": initial,
+            "recipe": args.recipe, "timesteps": int(model.num_timesteps), "initial_steps": initial,
             "train_seconds": round(seconds, 3), "processes": args.processes, "speedup": speedup,
             "steps_per_second": round((model.num_timesteps - initial) / seconds, 2) if steps and seconds else None,
             "resources": monitor.report(), "provenance": metadata,
@@ -860,6 +888,7 @@ def main(argv=None):
     sub.add_argument("--port", type=positive, default=None)
     sub.add_argument("--out", type=pathlib.Path)
     sub.add_argument("--algorithm", choices=("ppo", "sac", "recurrent"), default="ppo")
+    sub.add_argument("--recipe", choices=RECIPES, default="original", help="Changes to how PPO learns")
     sub.add_argument("--total", action="store_true", help="Treat timesteps as a cumulative target")
     sub.add_argument("--checkpoint-interval", type=positive, default=100_000)
     sub.add_argument("--episodes-per-env", type=positive, default=25)
@@ -897,6 +926,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if getattr(args, "engine", "native") != "native" and not args.env:
         parser.error(f"--env is required for {args.engine}")
+    if getattr(args, "recipe", "original") != "original" and args.algorithm != "ppo":
+        parser.error("--recipe is for PPO")
     if getattr(args, "seed", 0) < 0:
         parser.error("--seed must be nonnegative")
     if getattr(args, "port", None) and args.port + getattr(args, "processes", 1) - 1 > 65535:

@@ -145,6 +145,18 @@ python comparison/suite.py --tasks parkour --strategies curriculum randomized --
   steps with the supplied eight-agent tasks. Compare the final original-task rows
   across methods. Scores on shortened courses measure different objectives.
 
+### Recipes
+
+`--recipes` changes how PPO learns without changing the task or its evaluation. Each recipe other
+than `original` gets its own folder, such as `ppo-baseline-p1-hurry`. `compare.py train` has `--recipe`.
+
+```powershell
+python comparison/suite.py --engines native --tasks parkour --recipes original hurry --seeds 10 11 12 --out comparison/results/recipes/confirm
+```
+
+For Parkour use `hurry`, the most reliable in the [results](RESULTS.md#parkour-recipes). The default is still
+`original`, to keep new runs comparable with the earlier ones. The list is `RECIPES` in `compare.py`.
+
 ## Recovery and outputs
 
 Each group under `--out` has a task directory with `<engine>_seed<N>.csv`, `.zip` and
