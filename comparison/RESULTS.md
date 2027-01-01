@@ -132,7 +132,30 @@ choice does not inflate its result:
   first five seeds suggested.
 - The ten new `hurry` policies play as well in the players: 84.1% sampled and 100% deterministic in
   both Godot and Unity.
-- `hurry` was only tried in Parkour and only trained in the native engine.
+- `hurry` was only trained in the native engine. In Bob it [did not help](#bob-recipes).
+
+## Bob recipes
+
+On 1 January 2027 `original` and `hurry` trained in the [native engine](native/README.md) with the same
+eight seeds (0–7), 6 million steps per run and the same settings as in Parkour. Values are sampled success over
+200 episodes per seed, with deterministic success in brackets:
+
+| Recipe | Native | 95% interval, native | In Godot | In Unity |
+|---|---:|---|---:|---:|
+| `original` | 23.7% (37.5%) | 15.1–31.6% | 24.8% (28.1%) | 25.4% (37.5%) |
+| `hurry` | 29.3% (12.5%) | 12.1–51.4% | 30.2% (12.5%) | 28.2% (12.5%) |
+
+- There is no sign that `hurry` helps in Bob. The sampled difference is 6 points, with a 95%
+  interval from −14 to 29 (permutation test, p = 0.68), and fewer of its seeds succeed
+  without sampling.
+- One `hurry` seed reached 93.5% sampled, the best native Bob run. Five of the other seven stayed
+  below 20%.
+- **Mario falls off the mountain path and cannot get back.** Six policies were traced for eight sampled
+  episodes each. Most episodes that ran out of time ended near waypoints 73, 74, 81 or 82 of 106, with Mario
+  jumping on the terrace 11 to 18 m below the path, right under his target. That often lasts 700 to 900 of the
+  1,200 decisions, and a cost per decision does not show him a way up.
+- The fall does not end the episode, because `fall_below` is one height for the whole level, below
+  all of its ground. A limit relative to the last waypoint would end it, but no engine has one yet.
 
 ## Why matching physics can still give different outcomes
 

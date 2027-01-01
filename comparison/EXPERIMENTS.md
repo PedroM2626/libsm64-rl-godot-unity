@@ -154,7 +154,8 @@ than `original` gets its own folder, such as `ppo-baseline-p1-hurry`. `compare.p
 python comparison/suite.py --engines native --tasks parkour --recipes original hurry --seeds 10 11 12 --out comparison/results/recipes/confirm
 ```
 
-For Parkour use `hurry`, the most reliable in the [results](RESULTS.md#parkour-recipes). The default is still
+For Parkour use `hurry`, the most reliable in the [results](RESULTS.md#parkour-recipes). It did
+[not help in Bob](RESULTS.md#bob-recipes). The default is still
 `original`, to keep new runs comparable with the earlier ones. The list is `RECIPES` in `compare.py`.
 
 ## Recovery and outputs
@@ -190,7 +191,8 @@ python comparison/diagnose.py comparison/results/gravity/ppo-baseline-p2/shapes/
 It evaluates each checkpoint in both players. Use `--cross-only` if source scores
 already exist. For other algorithms pass `--algorithm sac` or `--algorithm recurrent`.
 Use a fresh output path when changing checkpoints or evaluation settings. Existing
-evaluation JSON files are skipped. `diagnose.py` shows the first deterministic episode
+evaluation JSON files are skipped. An evaluation that takes more than two hours is stopped
+with its player. Change that with `--timeout` (seconds). `diagnose.py` shows the first deterministic episode
 of each agent, including distance to the next waypoint, motion, ground contact and jump
 input over the last 100 decisions. `progress` there is measured before the last action.
 

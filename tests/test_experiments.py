@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import numpy as np
@@ -228,3 +229,21 @@ def test_fast_campaign_gives_simultaneous_jobs_separate_ports(monkeypatch, tmp_p
             assert len(ports) == len(set(ports))
             assert max(ports) < compare.DEFAULT_PORTS[engine] + 50
     assert total == 36
+
+
+def test_slow_evaluation_closes_its_player(tmp_path):
+    import psutil
+    import sys
+    import transfer
+
+    note = tmp_path / "pid"
+    child = "import time; time.sleep(60)"
+    parent = (f"import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', {child!r}]); "
+              f"open({str(note)!r}, 'w').write(str(p.pid)); time.sleep(60)")
+    with pytest.raises(SystemExit, match="--timeout"):
+        transfer.run([sys.executable, "-c", parent], 5)
+    pid = int(note.read_text())
+    assert not psutil.pid_exists(pid) or psutil.Process(pid).wait(5) is not None
+    transfer.run([sys.executable, "-c", "pass"], 60)
+    with pytest.raises(subprocess.CalledProcessError):
+        transfer.run([sys.executable, "-c", "raise SystemExit(3)"], 60)

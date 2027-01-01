@@ -1,9 +1,28 @@
 """Evaluate every saved seed on each requested engine."""
 import argparse
+from contextlib import suppress
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+import psutil
+
+
+def run(cmd, timeout):
+    """Runs the command. If it takes too long, the player that it started is closed as well."""
+    with psutil.Popen(cmd) as process:
+        try:
+            status = process.wait(timeout)
+        except BaseException as error:
+            for child in [*process.children(recursive=True), process]:
+                with suppress(psutil.NoSuchProcess):
+                    child.kill()
+            if isinstance(error, psutil.TimeoutExpired):
+                sys.exit(f"The evaluation took longer than {timeout} s. Raise --timeout or free the processor.")
+            raise
+    if status:
+        raise subprocess.CalledProcessError(status, cmd)
 
 
 def main():
@@ -20,6 +39,7 @@ def main():
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--cpu-affinity", default=None,
                         help="Pin process tree to logical CPUs (e.g. 0xFFFF or 0,1,2,3)")
+    parser.add_argument("--timeout", type=int, default=7200, help="Seconds allowed for each evaluation")
     parser.add_argument("--cross-only", action="store_true")
     args = parser.parse_args()
     if not args.godot and not args.unity and not args.native:
@@ -53,7 +73,7 @@ def main():
                     cmd.extend(["--port", str(args.port)])
                 if args.cpu_affinity is not None:
                     cmd.extend(["--cpu-affinity", str(args.cpu_affinity)])
-                subprocess.run(cmd, check=True, timeout=1800)
+                run(cmd, args.timeout)
                 from suite import report
                 report(args.out, args.out / "REPORT.md")
 
